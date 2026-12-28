@@ -680,8 +680,9 @@ def cuenta(cfg):
 <noscript><p class="serif">Para entrar a tu cuenta necesitas activar JavaScript en el navegador.</p></noscript>
 <section class="js-c-out" hidden>
   <div class="card empty"><img src="{pre}brand/mascota-pose-3.svg" alt="" width="140" height="170" style="margin:0 auto 10px">
-    <h2>Guarda tus datos y sigue tus <span class="pill">pedidos</span></h2><p class="serif">Entra con Google y no vuelves a llenar tus datos. Tener cuenta es opcional: también puedes comprar sin ella.</p>
+    <h2 class="js-c-tit">Guarda tus datos y sigue tus <span class="pill">pedidos</span></h2><p class="serif js-c-sub">Entra con Google y no vuelves a llenar tus datos. Tener cuenta es opcional: también puedes comprar sin ella.</p>
     <a class="btn btn-google btn-block js-google" href="/api/auth/entrar">{ICON_G}Continuar con Google</a>
+    <a class="btn btn-secondary btn-block js-c-tienda" href="{pre}tienda/" style="margin-top:10px" hidden>Ir a la tienda</a>
     <div class="js-inapp" hidden style="margin-top:12px"><p class="serif"><b>Abre esta página en tu navegador.</b> Google no deja entrar desde Instagram, Facebook ni TikTok. Toca los tres puntitos y elige “Abrir en el navegador”.</p><button class="btn btn-secondary btn-sm js-copy" type="button">Copiar el enlace</button></div>
     <p class="small" style="margin-top:12px">Google nos da tu nombre y tu correo; nunca tu contraseña. Mira nuestra <a href="{pre}privacidad/">política de privacidad</a>.</p></div>
 </section>
