@@ -190,6 +190,15 @@ export async function admin(req, env, ses, path) {
     }
     case "POST foto": return ok(await subir(req, env, ses));
     case "POST foto/:": if (b !== "recortar" && b !== "abrir") break; return await preparar(req, env, ses, b === "recortar");
+    case "POST marca": { const n = text((await body(req)).nombre, 60, "Marca", 1); try { await env.DB.batch([env.DB.prepare("INSERT INTO brands(name) VALUES(?)").bind(n), audit(env, ses, "creó marca", n)]); } catch (e) { dup(e, "Esa marca ya existe."); } return ok(); }
+    case "POST categoria/:/productos": {
+      const d = await body(req), k = await env.DB.prepare("SELECT name FROM categories WHERE slug=?").bind(b).first();
+      if (!k) throw new Err(404, "Esa categoría no existe.");
+      if (!Array.isArray(d.ids) || !d.ids.length || d.ids.length > 90) throw new Err(400, "Elige al menos un producto.");
+      const ids = d.ids.map(id), m2 = ids.map(() => "?").join(",");
+      await env.DB.batch([env.DB.prepare(`UPDATE products SET category=?,updated_at=MAX(?,updated_at+1) WHERE id IN (${m2}) AND deleted_at IS NULL`).bind(b, now(), ...ids), audit(env, ses, "movió productos a " + k.name, "", ids.length + (ids.length === 1 ? " producto" : " productos")), sucio(env)]);
+      return ok();
+    }
     case "PUT marca/:": { const n = text((await body(req)).nombre, 60, "Marca", 1); try { await env.DB.batch([env.DB.prepare("UPDATE brands SET name=? WHERE id=?").bind(n, id(b)), audit(env, ses, "editó marca", n), sucio(env)]); } catch (e) { dup(e, "Ya existe una marca con ese nombre."); } return ok(); }
     case "DELETE marca/:": try { await env.DB.batch([env.DB.prepare("DELETE FROM brands WHERE id=?").bind(id(b)), audit(env, ses, "borró marca", b)]); } catch (e) { dup(e); } return ok();
     case "POST categoria": case "PUT categoria/:": {
