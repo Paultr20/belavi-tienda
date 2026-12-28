@@ -1,7 +1,7 @@
-import { Err, json, text, int, cents, usd, now, slugify, settings, setSetting, audit, body } from "./util.js";
+import { Err, json, text, int, cents, usd, now, slugify, settings, setSetting, audit, body, limit } from "./util.js";
 import { ESTADOS, estado, vencer, itemsDe } from "./pedidos.js";
 const parse = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
-const FOTO = /^(\/img\/[a-f0-9]{24}\.webp|productos\/[a-z0-9-]+\.webp)$/, MAX_FOTO = 1500000;
+const FOTO = /^(\/img\/[a-f0-9]{24}\.webp|productos\/[a-z0-9-]+\.webp)$/, MAX_FOTO = 1500000, MAX_CRUDA = 12000000;
 const id = (s) => { const n = Number(s); if (!Number.isInteger(n) || n < 1) throw new Err(404, "No existe."); return n; };
 const bool = (v) => (v ? 1 : 0);
 const sucio = (env) => setSetting(env, "cambio_at", now());
@@ -76,22 +76,58 @@ async function editar(env, ses, pid, b) {
   return { id: pid, slug: old.slug };
 }
 
+/* se mira el contenido, no el nombre: solo webp, jpg o png de verdad */
+const tipo = (u) => (u[0] === 0xff && u[1] === 0xd8 && u[2] === 0xff ? "image/jpeg" : u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0x47 ? "image/png" : u[0] === 0x52 && u[1] === 0x49 && u[8] === 0x57 && u[9] === 0x45 && u[10] === 0x42 && u[11] === 0x50 ? "image/webp" : null);
+/* servicio interno belavi-fotos (Cloudflare Images). En las pruebas locales es una dirección de mentira. */
+async function fotos(env, q, cuerpo) {
+  const r = env.FOTOS ? await env.FOTOS.fetch("https://fotos/?" + q, { method: "POST", body: cuerpo }) : env.FOTOS_URL ? await fetch(env.FOTOS_URL + "?" + q, { method: "POST", body: cuerpo }) : null;
+  if (!r) throw new Err(503, "El servicio de fotos no está conectado.");
+  if (r.ok) return r;
+  const e = await r.json().catch(() => ({}));
+  throw e.code === 9422 ? new Err(429, "Este mes ya se usaron los recortes gratis. Puedes subir la foto completa.") : new Err(502, "No pudimos preparar esa foto. Prueba con otra o súbela completa.");
+}
+async function preparar(req, env, ses, fondo) {
+  const n = Number(req.headers.get("content-length") || 0);
+  if (!n || n > MAX_CRUDA) throw new Err(413, "La foto pesa demasiado. El máximo es 12 MB.");
+  await limit(env, "foto", ses.user.email, 150, 864e5);
+  const r = await fotos(env, "lado=2000&q=92&fondo=" + (fondo ? 1 : 0), await req.arrayBuffer());
+  return new Response(r.body, { headers: { "content-type": "image/webp", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+}
 async function subir(req, env, ses) {
-  if (Number(req.headers.get("content-length") || 0) > MAX_FOTO * 2) throw new Err(413, "La foto pesa demasiado.");
+  if (Number(req.headers.get("content-length") || 0) > MAX_CRUDA) throw new Err(413, "La foto pesa demasiado.");
   let f; try { f = await req.formData(); } catch { throw new Err(400, "Foto inválida."); }
   const iid = [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(16).padStart(2, "0")).join(""), st = [], t = now();
   for (const s of ["l", "m", "t"]) {
     const x = f.get(s);
     if (!x || typeof x === "string") throw new Err(400, "Falta la foto.");
-    const a = await x.arrayBuffer(), u = new Uint8Array(a);
-    if (a.byteLength > MAX_FOTO) throw new Err(413, "La foto pesa demasiado.");
-    /* se mira el contenido, no el nombre: solo webp, jpg o png de verdad */
-    const mime = u[0] === 0xff && u[1] === 0xd8 && u[2] === 0xff ? "image/jpeg" : u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0x47 ? "image/png" : u[0] === 0x52 && u[1] === 0x49 && u[8] === 0x57 && u[9] === 0x45 && u[10] === 0x42 && u[11] === 0x50 ? "image/webp" : null;
+    let a = await x.arrayBuffer(), mime = tipo(new Uint8Array(a, 0, Math.min(16, a.byteLength)));
     if (!mime) throw new Err(400, "Solo se aceptan fotos JPG, PNG o WebP.");
+    /* Safari no sabe crear webp: manda PNG para no perder la transparencia y aquí se convierte */
+    if (mime === "image/png" && (env.FOTOS || env.FOTOS_URL)) { a = await (await fotos(env, "q=88&lado=1400", a)).arrayBuffer(); mime = "image/webp"; }
+    if (a.byteLength > MAX_FOTO) throw new Err(413, "La foto pesa demasiado.");
     st.push(env.DB.prepare("INSERT INTO images(id,size,mime,data,created_by,created_at) VALUES(?,?,?,?,?,?)").bind(iid, s, mime, a, ses.user.email, t));
   }
   await env.DB.batch(st);
   return { url: `/img/${iid}.webp` };
+}
+/* cambio rápido desde el inventario: precio y stock de un tono */
+async function rapido(env, ses, vid, d) {
+  const v = await env.DB.prepare("SELECT v.*,p.id pid FROM variants v JOIN products p ON p.id=v.product_id WHERE v.id=? AND p.deleted_at IS NULL").bind(vid).first();
+  if (!v) throw new Err(404, "Ese tono ya no existe.");
+  const st = [], log = []; let toca = false;
+  if ("stock" in d) {
+    const n = int(d.stock, 0, 100000, "Stock"), antes = int(d.stock0, 0, 100000, "Stock");
+    if (v.stock !== antes) throw new Err(409, `El stock de ${v.name} cambió a ${v.stock} mientras lo editabas. Revisa y vuelve a escribirlo.`, { stock: v.stock, apartado: v.reserved });
+    if (n < v.reserved) throw new Err(409, `${v.name} tiene ${v.reserved} apartados en pedidos: el stock no puede ser menor.`, { stock: v.stock, apartado: v.reserved });
+    if (n !== v.stock) { st.push(env.DB.prepare("UPDATE variants SET stock=? WHERE id=? AND stock=?").bind(n, vid, v.stock)); log.push(`stock ${v.stock}→${n}`); }
+  }
+  if ("precio" in d) {
+    const c = cents(d.precio, "Precio"); if (c === 0) throw new Err(400, 'El precio no puede ser 0. Déjalo vacío para "precio por WhatsApp".');
+    if (c !== v.price_cents) { st.push(env.DB.prepare("UPDATE variants SET price_cents=? WHERE id=?").bind(c, vid), env.DB.prepare("UPDATE products SET updated_at=MAX(?,updated_at+1) WHERE id=?").bind(now(), v.pid)); log.push(`precio ${usd(v.price_cents)}→${usd(c)}`); toca = true; }
+  }
+  if (st.length) await env.DB.batch([...st, audit(env, ses, "cambió inventario", v.sku + " " + v.name, log.join(", ")), ...(toca ? [sucio(env)] : [])]);
+  const x = await env.DB.prepare("SELECT stock,reserved,price_cents FROM variants WHERE id=?").bind(vid).first();
+  return { stock: x.stock, apartado: x.reserved, precio: usd(x.price_cents) };
 }
 
 const TXT = (v, m, n) => text(v, m, n);
@@ -119,17 +155,25 @@ export async function admin(req, env, ses, path) {
   switch (r) {
     case "GET resumen": {
       await vencer(env);
-      const s = await settings(env), x = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM orders WHERE status='nuevo') nuevos,(SELECT COUNT(*) FROM orders WHERE status IN ('confirmado','pagado','en_camino')) curso,(SELECT COUNT(*) FROM variants v JOIN products p ON p.id=v.product_id WHERE p.active=1 AND p.deleted_at IS NULL AND v.stock-v.reserved<=1) bajo,(SELECT COUNT(*) FROM users) clientas").first();
-      return json({ ...x, email: ses.user.email, nombre: ses.user.first_name, rol: ses.role, pendiente: (s.cambio_at || 0) > (s.publicado_at || 0), publicado_at: s.publicado_at || null });
+      const s = await settings(env), x = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM orders WHERE status='nuevo') nuevos,(SELECT COUNT(*) FROM orders WHERE status IN ('confirmado','pagado','en_camino')) curso,(SELECT COUNT(*) FROM users) clientas,(SELECT COUNT(*) FROM orders WHERE status='entregado' AND updated_at>?1) ventas,(SELECT COALESCE(SUM(subtotal_cents),0) FROM orders WHERE status='entregado' AND updated_at>?1) vendido`).bind(now() - 30 * 864e5).first();
+      return json({ ...x, vendido: usd(x.vendido), email: ses.user.email, nombre: ses.user.first_name, rol: ses.role, whatsapp: !!s.whatsapp, delivery: !!(s.delivery && s.delivery.modo === "distancia") || !!(await env.DB.prepare("SELECT 1 FROM zones WHERE active=1 AND fee_cents IS NOT NULL").first()), pendiente: (s.cambio_at || 0) > (s.publicado_at || 0), publicado_at: s.publicado_at || null });
     }
     case "GET catalogo": {
-      const [p, v, br, ca] = await env.DB.batch([env.DB.prepare("SELECT p.*,b.name brand FROM products p JOIN brands b ON b.id=p.brand_id ORDER BY p.sort,p.id"), env.DB.prepare("SELECT * FROM variants ORDER BY product_id,sort,id"), env.DB.prepare("SELECT b.*,(SELECT COUNT(*) FROM products WHERE brand_id=b.id) n FROM brands b ORDER BY name COLLATE NOCASE"), env.DB.prepare("SELECT c.*,(SELECT COUNT(*) FROM products WHERE category=c.slug) n FROM categories c ORDER BY sort,name")]);
+      const [p, v, br, ca] = await env.DB.batch([env.DB.prepare("SELECT p.*,b.name brand FROM products p JOIN brands b ON b.id=p.brand_id ORDER BY p.sort,p.id"), env.DB.prepare("SELECT v.*,(SELECT COALESCE(SUM(i.qty),0) FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.sku=v.sku AND o.status='entregado') vendidos FROM variants v ORDER BY v.product_id,v.sort,v.id"), env.DB.prepare("SELECT b.*,(SELECT COUNT(*) FROM products WHERE brand_id=b.id) n FROM brands b ORDER BY name COLLATE NOCASE"), env.DB.prepare("SELECT c.*,(SELECT COUNT(*) FROM products WHERE category=c.slug) n FROM categories c ORDER BY sort,name")]);
       const by = {};
-      for (const x of v.results) (by[x.product_id] ||= []).push({ id: x.id, sku: x.sku, nombre: x.name, hex: x.hex, precio: usd(x.price_cents), stock: x.stock, apartado: x.reserved, fotos: parse(x.photos, []), video: !!x.video });
+      for (const x of v.results) (by[x.product_id] ||= []).push({ id: x.id, sku: x.sku, nombre: x.name, hex: x.hex, precio: usd(x.price_cents), stock: x.stock, apartado: x.reserved, vendidos: x.vendidos, fotos: parse(x.photos, []), video: !!x.video });
       return json({ productos: p.results.map((x) => ({ id: x.id, slug: x.slug, marca: x.brand, categoria: x.category, subcategoria: x.subcategory, producto: x.name, descripcion: x.description, como_se_usa: x.how_to, tip_bela: x.tip, destacado: !!x.featured, activo: !!x.active, papelera: !!x.deleted_at, version: x.updated_at, variantes: by[x.id] || [] })), marcas: br.results, categorias: ca.results });
     }
     case "POST producto": return ok(await crear(env, ses, await body(req)));
     case "PUT producto/:": return ok(await editar(env, ses, id(b), await body(req)));
+    case "PATCH producto/:": {
+      const d = await body(req), p = await env.DB.prepare("SELECT name,active,featured FROM products WHERE id=? AND deleted_at IS NULL").bind(id(b)).first();
+      if (!p) throw new Err(404, "Ese producto no existe.");
+      const ac = "activo" in d ? bool(d.activo) : p.active, de = "destacado" in d ? bool(d.destacado) : p.featured;
+      await env.DB.batch([env.DB.prepare("UPDATE products SET active=?,featured=?,updated_at=MAX(?,updated_at+1) WHERE id=?").bind(ac, de, now(), id(b)), audit(env, ses, "editó producto", p.name, [ac !== p.active ? (ac ? "visible" : "oculto") : "", de !== p.featured ? (de ? "destacado" : "sin destacar") : ""].filter(Boolean).join(", ")), sucio(env)]);
+      return ok({ version: (await env.DB.prepare("SELECT updated_at FROM products WHERE id=?").bind(id(b)).first()).updated_at });
+    }
+    case "PATCH variante/:": return ok(await rapido(env, ses, id(b), await body(req)));
     case "DELETE producto/:": case "POST producto/:/restaurar": {
       const p = await env.DB.prepare("SELECT name,(SELECT COALESCE(SUM(reserved),0) FROM variants WHERE product_id=products.id) r FROM products WHERE id=?").bind(id(b)).first();
       if (!p) throw new Err(404, "Ese producto no existe.");
@@ -141,10 +185,11 @@ export async function admin(req, env, ses, path) {
       const d = await body(req), v = id(d.id), n = int(d.cambio, -1000, 1000, "Cambio");
       let x; try { x = await env.DB.prepare("UPDATE variants SET stock=stock+? WHERE id=? RETURNING name,sku,stock,reserved").bind(n, v).first(); } catch (e) { if (/CHECK/i.test(e.message)) throw new Err(409, "No puede bajar más: lo que queda está apartado en pedidos."); throw e; }
       if (!x) throw new Err(404, "Ese tono no existe.");
-      await env.DB.batch([audit(env, ses, "cambió stock", x.sku + " " + x.name, `${x.stock - n}→${x.stock}`), sucio(env)]);
+      await env.DB.batch([audit(env, ses, "cambió stock", x.sku + " " + x.name, `${x.stock - n}→${x.stock}`)]);
       return ok({ stock: x.stock, apartado: x.reserved });
     }
     case "POST foto": return ok(await subir(req, env, ses));
+    case "POST foto/:": if (b !== "recortar" && b !== "abrir") break; return await preparar(req, env, ses, b === "recortar");
     case "PUT marca/:": { const n = text((await body(req)).nombre, 60, "Marca", 1); try { await env.DB.batch([env.DB.prepare("UPDATE brands SET name=? WHERE id=?").bind(n, id(b)), audit(env, ses, "editó marca", n), sucio(env)]); } catch (e) { dup(e, "Ya existe una marca con ese nombre."); } return ok(); }
     case "DELETE marca/:": try { await env.DB.batch([env.DB.prepare("DELETE FROM brands WHERE id=?").bind(id(b)), audit(env, ses, "borró marca", b)]); } catch (e) { dup(e); } return ok();
     case "POST categoria": case "PUT categoria/:": {
@@ -185,7 +230,7 @@ export async function admin(req, env, ses, path) {
       return ok();
     }
     case "DELETE zona/:": await env.DB.batch([env.DB.prepare("DELETE FROM zones WHERE id=?").bind(id(b)), audit(env, ses, "borró zona", b), sucio(env)]); return ok();
-    case "GET equipo": { owner(); const { results } = await env.DB.prepare("SELECT s.email,s.role,s.created_at,(SELECT MAX(last_login) FROM users WHERE email=s.email) ultimo FROM staff s ORDER BY s.created_at").all(); return json({ equipo: results, yo: ses.user.email }); }
+    case "GET equipo": { owner(); const { results } = await env.DB.prepare("SELECT s.email,s.role,s.created_at,(SELECT MAX(last_login) FROM users WHERE email=s.email) ultimo FROM staff s ORDER BY s.created_at").all(); const i = await env.DB.prepare("SELECT email,COUNT(*) n,MAX(at) ultimo FROM audit WHERE action='quiso entrar al panel sin permiso' GROUP BY email ORDER BY ultimo DESC LIMIT 20").all(); return json({ equipo: results, yo: ses.user.email, intentos: i.results }); }
     case "POST equipo": {
       owner(); const d = await body(req), e = text(d.correo, 120, "Correo", 5).toLowerCase();
       if (!/^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/.test(e)) throw new Err(400, "Ese correo no es válido.");

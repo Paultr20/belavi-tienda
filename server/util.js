@@ -56,3 +56,7 @@ export async function settings(env) {
 }
 export const setSetting = (env, k, v) => env.DB.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(k, JSON.stringify(v));
 export const audit = (env, ses, action, entity = "", detail = "") => env.DB.prepare("INSERT INTO audit(at,email,action,entity,detail) VALUES(?,?,?,?,?)").bind(now(), ses.user.email, action, String(entity).slice(0, 120), (typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 1500));
+/* alguien con sesión pero fuera de la lista abrió el panel: se anota (una vez por hora) para que el dueño lo vea */
+export async function intento(env, email) {
+  try { await limit(env, "intento", email, 1, 36e5); await env.DB.prepare("INSERT INTO audit(at,email,action,entity,detail) VALUES(?,?,'quiso entrar al panel sin permiso','','')").bind(now(), email).run(); } catch { /* ya anotado */ }
+}

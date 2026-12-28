@@ -1,4 +1,4 @@
-import { Err, b64u, unb64u, random, sha, cookies, now } from "./util.js";
+import { Err, b64u, unb64u, random, sha, cookies, now, intento } from "./util.js";
 /* Entrar con Google (OpenID Connect, id_token por form_post). No usa secreto: la firma del token se verifica con las llaves públicas de Google. */
 const S = "__Host-bl_s", ST = "__Host-bl_st", DAY = 864e5;
 const DUR = { cliente: 30 * DAY, staff: 7 * DAY };
@@ -56,8 +56,9 @@ export async function callback(req, env) {
       env.DB.prepare("INSERT INTO sessions(hash,user_id,created_at,expires_at) VALUES(?,?,?,?)").bind(await sha(tok), u.id, t, t + dur),
       ...(staff ? [env.DB.prepare("INSERT INTO audit(at,email,action) VALUES(?,?,'entró al panel')").bind(t, email)] : []),
     ]);
+    if (next === "admin" && !staff) await intento(env, email);
     const dest = next === "admin" && !staff ? "/cuenta/?error=no_admin" : NEXT[next] || "/cuenta/";
-    return back(dest, [set(S, tok, dur / 1000, "SameSite=Lax"), `bl_in=1; Path=/; Max-Age=${dur / 1000}; Secure; SameSite=Lax`]);
+    return back(dest, [set(S, tok, dur / 1000, "SameSite=Lax"), `bl_in=1; Path=/; Max-Age=${dur / 1000}; Secure; SameSite=Lax`, `bl_ad=${staff ? 1 : ""}; Path=/; Max-Age=${staff ? dur / 1000 : 0}; Secure; SameSite=Lax`]);
   } catch (e) {
     if (!(e instanceof Err)) console.error("auth", e.message);
     return back("/cuenta/?error=google");
@@ -77,6 +78,6 @@ export async function session(req, env) {
 export async function logout(req, env, ses, todas) {
   if (ses) await (todas ? env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(ses.user.id) : env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(ses.hash)).run();
   const h = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
-  h.append("set-cookie", set(S, "", 0, "SameSite=Lax")); h.append("set-cookie", "bl_in=; Path=/; Max-Age=0; Secure; SameSite=Lax");
+  h.append("set-cookie", set(S, "", 0, "SameSite=Lax")); h.append("set-cookie", "bl_in=; Path=/; Max-Age=0; Secure; SameSite=Lax"); h.append("set-cookie", "bl_ad=; Path=/; Max-Age=0; Secure; SameSite=Lax");
   return new Response('{"ok":true}', { headers: h });
 }
