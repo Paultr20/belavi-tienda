@@ -6,6 +6,7 @@
   var usd = function (n) { return n == null ? "—" : "$" + Number(n).toFixed(2); };
   var num = function (v) { v = String(v).trim().replace(",", "."); return v === "" ? null : Number(v); };
   var norm = function (s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); };
+  var dia = function (c) { var p = c.split("-").slice(-2); return +p[1] + " de " + ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"][p[0] - 1]; };
   var fecha = function (t) { return new Date(t).toLocaleString("es-VE", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); };
   var img = function (f, s) { return !f ? "" : (f[0] === "/" ? f : "/" + f).replace(/\.webp$/, s ? "-" + s + ".webp" : ".webp"); };
   var app = $("#app"), YO = {}, CAT = null, ED = null, main;
@@ -29,7 +30,7 @@
   var malo = function (e) { aviso(e.message, true); };
   function ocupado(b, p) { if (!b) return p; var t = b.innerHTML, v = function () { b.disabled = false; b.innerHTML = t; }; b.disabled = true; return p.then(function (x) { v(); return x; }, function (e) { v(); throw e; }); }
   /* confirmación en dos toques, sin ventanas del navegador */
-  function seguro(b, t) { if (b.dataset.ok) return true; var a = b.textContent; b.dataset.ok = "1"; b.textContent = t || "¿Segura? Toca otra vez"; setTimeout(function () { delete b.dataset.ok; b.textContent = a; }, 4500); return false; }
+  function seguro(b, t) { if (b.dataset.ok) return true; var a = b.textContent; b.dataset.ok = "1"; b.textContent = t || "Toca otra vez para confirmar"; setTimeout(function () { delete b.dataset.ok; b.textContent = a; }, 4500); return false; }
 
   /* ---------- armazón ---------- */
   var IC = {
@@ -50,7 +51,7 @@
     return api("GET", "resumen").then(function (r) {
       YO = r; if (!main) armar();
       var g = $('[data-n="pedidos"] .glob'); g.hidden = !r.nuevos; g.textContent = r.nuevos;
-      $("#pub").innerHTML = r.pendiente ? '<button class="btn" data-a="publicar" title="Fotos, textos y productos nuevos salen en la tienda al publicar. El stock y los precios se ven al momento.">Publicar<i>&nbsp;cambios</i></button>' : "";
+      $("#pub").innerHTML = r.pendiente ? '<button class="btn" data-a="publicar" title="Fotos, textos y productos nuevos salen en la tienda al publicar. El stock y los precios se ven al momento.">Publicar<i>cambios</i></button>' : "";
     });
   }
   function ruta() {
@@ -58,10 +59,10 @@
     if (h[0] === "stock") v = "inventario";
     if (ED && ED.sucio && v !== "producto") { if (!ED.salir) { aviso("Tienes cambios sin guardar en este producto. Guarda, o toca otra vez para salir sin guardar.", true); ED.salir = 1; history.replaceState(null, "", "#producto/" + (ED.id || "nuevo")); return; } }
     ED = null;
-    var en = v === "producto" || v === "editar" ? "productos" : v;
+    var en = v === "producto" || v === "editar" ? "productos" : v === "categoria" ? "categorias" : v;
     $$(".nav a").forEach(function (a) { var on = a.dataset.n === en || (a.dataset.n === "mas" && $('.nav [data-n="' + en + '"].esc')); if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
     main.innerHTML = '<p class="cargando">Cargando…</p>'; main.className = "v-" + v; window.scrollTo(0, 0);
-    Promise.resolve(VISTAS[v](h[1])).catch(function (e) { main.innerHTML = '<div class="caja vacio"><p>' + esc(e.message) + '</p><button class="btn" data-a="recargar">Intentar otra vez</button></div>'; });
+    Promise.resolve(VISTAS[v](h[1], h[2], h[3])).catch(function (e) { main.innerHTML = '<div class="caja vacio"><p>' + esc(e.message) + '</p><button class="btn" data-a="recargar">Intentar otra vez</button></div>'; });
   }
   var catalogo = function (f) { return CAT && !f ? Promise.resolve(CAT) : api("GET", "catalogo").then(function (c) { CAT = c; return c; }); };
   var h1 = function (t, extra) { return '<div class="cab"><h1>' + t + "</h1>" + (extra || "") + "</div>"; };
@@ -128,11 +129,12 @@
       return !q || norm([p.marca, p.producto, p.subcategoria].concat(p.variantes.map(function (v) { return v.nombre + " " + v.sku; })).join(" ")).indexOf(q) >= 0;
     });
     $$('[data-a="ver"]').forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.f === VER); });
-    $("#lpr").innerHTML = l.length ? '<p class="cuenta">' + plu(l.length, "producto", "productos") + '</p><div class="grid">' + l.map(function (p) {
-      var st = suma(p), foto = '<span class="pf">' + lam(fotoDe(p), "m", p.producto) + (p.papelera ? "" : p.activo ? "" : '<span class="est oculto">Oculto</span>') + "</span>", inf = "<small>" + esc(p.marca) + "</small><b>" + esc(p.producto) + '</b><span class="precio">' + precioP(p) + '</span><span class="ton">' + p.variantes.slice(0, 7).map(function (v) { return '<i style="background:' + esc(v.hex) + '" title="' + esc(v.nombre) + '"></i>'; }).join("") + (p.variantes.length > 7 ? "<small>+" + (p.variantes.length - 7) + "</small>" : "") + '</span><span class="est n-' + (st <= 0 ? "agotado" : st === 1 ? "uno" : "bien") + '">' + (st <= 0 ? "Agotado" : plu(st, "unidad", "unidades")) + "</span>";
-      return p.papelera ? '<article class="pc">' + foto + '<div class="pi">' + inf + '</div><footer><button class="btn sec" data-a="restaurar" data-id="' + p.id + '">Restaurar</button></footer></article>' :
-        '<article class="pc' + (p.activo ? "" : " off") + '"><a class="pl" href="#producto/' + p.id + '">' + foto + '<div class="pi">' + inf + '</div></a><footer><label class="tog"><input type="checkbox" data-act="' + p.id + '"' + (p.activo ? " checked" : "") + "><span>Visible</span></label>" + '<a class="link" href="/producto/' + esc(p.slug) + '/">Ver</a></footer></article>';
-    }).join("") + "</div>" : '<div class="caja vacio"><p>' + (VER === "papelera" ? "La papelera está vacía." : "No hay productos con eso.") + "</p></div>";
+    $("#lpr").innerHTML = l.length ? '<p class="cuenta">' + plu(l.length, "producto", "productos") + '</p><div class="grid">' + l.map(tarjetaP).join("") + "</div>" : '<div class="caja vacio"><p>' + (VER === "papelera" ? "La papelera está vacía." : "No hay productos con eso.") + "</p></div>";
+  }
+  function tarjetaP(p) {
+    var st = suma(p), foto = '<span class="pf">' + lam(fotoDe(p), "m", p.producto) + (p.papelera || p.activo ? "" : '<span class="est oculto">Oculto</span>') + "</span>", inf = "<small>" + esc(p.marca) + "</small><b>" + esc(p.producto) + '</b><span class="precio">' + precioP(p) + '</span><span class="ton">' + p.variantes.slice(0, 7).map(function (v) { return '<i style="background:' + esc(v.hex) + '" title="' + esc(v.nombre) + '"></i>'; }).join("") + (p.variantes.length > 7 ? "<small>+" + (p.variantes.length - 7) + "</small>" : "") + '</span><span class="est n-' + (st <= 0 ? "agotado" : st === 1 ? "uno" : "bien") + '">' + (st <= 0 ? "Agotado" : plu(st, "unidad", "unidades")) + "</span>";
+    return p.papelera ? '<article class="pc">' + foto + '<div class="pi">' + inf + '</div><footer><button class="btn sec" data-a="restaurar" data-id="' + p.id + '">Restaurar</button></footer></article>' :
+      '<article class="pc' + (p.activo ? "" : " off") + '"><a class="pl" href="#producto/' + p.id + '">' + foto + '<div class="pi">' + inf + '</div></a><footer><label class="tog"><input type="checkbox" data-act="' + p.id + '"' + (p.activo ? " checked" : "") + "><span>Visible</span></label>" + '<a class="link" href="/producto/' + esc(p.slug) + '/">Ver</a></footer></article>';
   }
 
   /* ---------- inventario ---------- */
@@ -140,7 +142,7 @@
   function inventario(f) {
     if (["agotado", "uno"].indexOf(f) >= 0) FI = f;
     return catalogo(true).then(function () {
-      main.innerHTML = h1("Inventario") + '<div class="datos" id="di"></div><div class="filt"><input class="in busca" data-i="qs" type="search" placeholder="Busca un producto, marca, tono o código" aria-label="Buscar en el inventario" value="' + esc(QS) + '">' + selCat(CI, "ci") + '<select class="in" data-i="oi" aria-label="Ordenar">' + [["tienda", "Ordenar"], ["menos", "Menos stock primero"], ["nombre", "Nombre, A a Z"], ["caro", "Precio, mayor a menor"], ["vendido", "Más vendidos"]].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === OI ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + '</select></div><p class="ayuda">Cambia el precio o el stock aquí mismo: se guarda solo y la tienda lo muestra en segundos.</p><div id="ls"></div>';
+      main.innerHTML = h1("Inventario", '<a class="btn" href="#producto/nuevo">Nuevo producto</a>') + '<div class="datos" id="di"></div><div class="filt"><input class="in busca" data-i="qs" type="search" placeholder="Busca un producto, marca, tono o código" aria-label="Buscar en el inventario" value="' + esc(QS) + '">' + selCat(CI, "ci") + '<select class="in" data-i="oi" aria-label="Ordenar">' + [["tienda", "Ordenar"], ["menos", "Menos stock primero"], ["nombre", "Nombre, A a Z"], ["caro", "Precio, mayor a menor"], ["vendido", "Más vendidos"]].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === OI ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + '</select></div><p class="ayuda">Cambia el precio o el stock aquí mismo: se guarda solo y la tienda lo muestra en segundos.</p><div id="ls"></div>';
       listaS();
     });
   }
@@ -207,9 +209,9 @@
 
   /* ---------- editor de producto ---------- */
   var tonoNuevo = function () { return { id: null, nombre: "", hex: "#d4366c", precio: null, stock: 1, apartado: 0, fotos: [] }; };
-  function producto(id) {
+  function producto(id, cat, marca) {
     return catalogo(true).then(function () {
-      var p = id === "nuevo" ? { id: null, marca: "", categoria: CAT.categorias[0] ? CAT.categorias[0].slug : "", subcategoria: "", producto: "", descripcion: "", como_se_usa: "", tip_bela: "", destacado: false, activo: true, variantes: [tonoNuevo()] } : CAT.productos.filter(function (x) { return String(x.id) === id && !x.papelera; })[0];
+      var p = id === "nuevo" ? { id: null, marca: (CAT.marcas.filter(function (m) { return String(m.id) === marca; })[0] || { name: "" }).name, categoria: CAT.categorias.some(function (c) { return c.slug === cat; }) ? cat : CAT.categorias[0] ? CAT.categorias[0].slug : "", subcategoria: "", producto: "", descripcion: "", como_se_usa: "", tip_bela: "", destacado: false, activo: true, variantes: [tonoNuevo()] } : CAT.productos.filter(function (x) { return String(x.id) === id && !x.papelera; })[0];
       if (!p) { main.innerHTML = volver("productos", "Productos") + '<div class="caja vacio"><p>Ese producto ya no existe.</p></div>'; return; }
       ED = JSON.parse(JSON.stringify(p)); ED.t = 0; ED.variantes.forEach(function (v) { v.stock0 = v.stock; }); ED.sucio = false; dibujarED();
     });
@@ -360,14 +362,14 @@
       CLI = d.clientas;
       if (!$("#lc")) main.innerHTML = h1("Clientas", '<button class="btn sec" data-a="csv">Descargar lista</button>') + '<input class="in busca" data-i="qc" type="search" placeholder="Busca por nombre, correo o teléfono" aria-label="Buscar clientas" value="' + esc(QC) + '"><div id="lc"></div>';
       $("#lc").innerHTML = CLI.length ? CLI.map(function (c) {
-        return '<article class="caja"><p class="nom">' + esc(c.nombre || "Sin nombre") + '</p><p class="sub">' + esc(c.correo) + (c.telefono ? " · " + esc(c.telefono) : "") + '</p><p class="sub">' + [c.zona, c.genero === "prefiero_no_decir" ? "" : c.genero, c.cumple ? "cumple " + c.cumple.split("-").reverse().join("/") : "", c.promos ? "acepta promos" : ""].filter(Boolean).map(esc).join(" · ") + "</p><p>" + c.compras + (c.compras === 1 ? " compra" : " compras") + " · " + usd(c.total) + "</p>" + (c.telefono ? '<a class="link" target="_blank" rel="noopener" href="https://wa.me/' + c.telefono.replace(/\D/g, "") + '">Escribir por WhatsApp</a>' : "") + "</article>";
+        return '<article class="caja"><p class="nom">' + esc(c.nombre || "Sin nombre") + '</p><p class="sub">' + esc(c.correo) + (c.telefono ? " · " + esc(c.telefono) : "") + '</p><p class="sub">' + [c.zona, c.genero === "prefiero_no_decir" ? "" : c.genero, c.cumple ? "cumple el " + dia(c.cumple) : "", c.promos ? "acepta promos" : ""].filter(Boolean).map(esc).join(" · ") + "</p><p>" + c.compras + (c.compras === 1 ? " compra" : " compras") + " · " + usd(c.total) + "</p>" + (c.telefono ? '<a class="link" target="_blank" rel="noopener" href="https://wa.me/' + c.telefono.replace(/\D/g, "") + '">Escribir por WhatsApp</a>' : "") + "</article>";
       }).join("") : '<div class="caja vacio"><p>' + (QC ? "Nadie con “" + esc(QC) + "”." : "Todavía no hay clientas registradas.") + "</p></div>";
     });
   }
   function csv() {
     /* el ' evita que Excel ejecute como fórmula algo que escribió una clienta */
     var s = function (v) { v = String(v == null ? "" : v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
-    var l = [["Nombre", "Correo", "Teléfono", "Género", "Cumpleaños", "Zona", "Acepta promos", "Compras", "Total USD"]].concat(CLI.map(function (c) { return [c.nombre, c.correo, c.telefono, c.genero, c.cumple, c.zona, c.promos ? "sí" : "no", c.compras, c.total]; }));
+    var l = [["Nombre", "Correo", "Teléfono", "Género", "Cumpleaños", "Zona", "Acepta promos", "Compras", "Total USD"]].concat(CLI.map(function (c) { return [c.nombre, c.correo, c.telefono, c.genero, c.cumple ? dia(c.cumple) : "", c.zona, c.promos ? "sí" : "no", c.compras, c.total]; }));
     var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + l.map(function (r) { return r.map(s).join(";"); }).join("\r\n")], { type: "text/csv" })); a.download = "clientas-belavi.csv"; a.click();
   }
 
@@ -390,9 +392,38 @@
   function zona(z) { return '<form class="zf" data-s="zona" data-id="' + z.id + '"><input class="in" name="nombre" aria-label="Zona" maxlength="60" placeholder="Zona nueva" value="' + esc(z.nombre) + '"><input class="in corto" name="tarifa" aria-label="Tarifa en dólares" inputmode="decimal" placeholder="por chat" value="' + (z.tarifa == null ? "" : z.tarifa) + '"><button class="btn sec" type="submit">' + (z.id ? "Guardar" : "Agregar") + "</button>" + (z.id ? '<button type="button" class="link peligro" data-a="zx">Borrar</button>' : "") + "</form>"; }
   function categorias() {
     return catalogo(true).then(function () {
-      var cf = function (c) { return '<details class="tono"' + (c.slug ? "" : " data-nueva") + '><summary><span class="tx"><b>' + (c.slug ? esc(c.name.charAt(0).toUpperCase() + c.name.slice(1)) : "Agregar categoría") + "</b>" + (c.slug ? "<small>" + c.n + (c.n === 1 ? " producto" : " productos") + "</small>" : "") + '</span></summary><form data-s="cat" data-id="' + esc(c.slug || "") + '"><label class="cp">Nombre<input class="in" name="nombre" maxlength="40" value="' + esc(c.name || "") + '"></label><label class="cp">Título para Google<input class="in" name="titulo" maxlength="90" value="' + esc(c.title || "") + '"></label><label class="cp">Descripción corta<textarea class="in" name="intro" rows="2" maxlength="250">' + esc(c.intro || "") + '</textarea></label><label class="cp">Palabras con las que la buscan<input class="in" name="kw" maxlength="200" value="' + esc(c.keywords || "") + '"></label><button class="btn" type="submit">Guardar</button> ' + (c.slug && !c.n ? '<button type="button" class="link peligro" data-a="cx">Borrar</button>' : "") + "</form></details>"; };
-      main.innerHTML = h1("Categorías y marcas") + '<section class="caja"><h2>Categorías</h2>' + CAT.categorias.map(cf).join("") + cf({}) + '</section><section class="caja"><h2>Marcas</h2><p class="sub">Las marcas nuevas se crean solas al escribirlas en un producto.</p>' + CAT.marcas.map(function (m) { return '<form class="zf" data-s="marca" data-id="' + m.id + '"><input class="in" name="nombre" aria-label="Marca" maxlength="60" value="' + esc(m.name) + '"><button class="btn sec" type="submit">Guardar</button>' + (m.n ? '<span class="sub">' + m.n + " prod.</span>" : '<button type="button" class="link peligro" data-a="mx">Borrar</button>') + "</form>"; }).join("") + "</section>";
+      var de = function (s) { return vivos().filter(function (p) { return p.categoria === s; }); };
+      main.innerHTML = h1("Categorías y marcas") + '<section><div class="cab"><h2>Categorías</h2></div><div class="grid">' + CAT.categorias.map(function (c) {
+        var l = de(c.slug), f = l.map(function (p) { return fotoDe(p); }).filter(Boolean).slice(0, 4);
+        return '<a class="cc" href="#categoria/' + esc(c.slug) + '"><span class="col n' + f.length + '">' + (f.length ? f.map(function (x) { return '<span class="pf">' + lam(x, "m") + "</span>"; }).join("") : '<span class="pf"><em>Vacía</em></span>') + "</span><b>" + catNom(c) + "</b><small>" + (l.length ? plu(l.length, "producto", "productos") : "Toca para agregarle productos") + "</small></a>";
+      }).join("") + '<button class="cc nueva" data-a="cat+"><span class="mas2">+</span><b>Nueva categoría</b></button></div></section>' +
+        '<section class="caja"><div class="cab"><h2>Marcas</h2><button class="btn" data-a="mar+">Nueva marca</button></div>' + CAT.marcas.map(function (m) { var l = vivos().filter(function (p) { return p.marca === m.name; }), f = l.map(function (p) { return fotoDe(p); }).filter(Boolean)[0]; return '<div class="per" data-id="' + m.id + '" data-nom="' + esc(m.name) + '"><span class="pf mp">' + (f ? lam(f, "m") : '<b>' + esc(m.name.charAt(0)) + "</b>") + '</span><div class="tx"><b>' + esc(m.name) + "</b><small>" + (l.length ? plu(l.length, "producto", "productos") : "Sin productos") + '</small></div><div class="ac">' + (l.length ? '<button class="link" data-a="mver">Ver</button>' : "") + '<a class="link" href="#producto/nuevo//' + m.id + '">Agregar producto</a><button class="link" data-a="mnom">Cambiar nombre</button>' + (m.n ? "" : '<button class="link peligro" data-a="mx">Borrar</button>') + "</div></div>"; }).join("") + "</section>";
     });
+  }
+  function categoria(slug) {
+    return catalogo(true).then(function () {
+      var c = CAT.categorias.filter(function (x) { return x.slug === slug; })[0]; if (!c) { location.replace("#categorias"); return; }
+      var l = vivos().filter(function (p) { return p.categoria === slug; }), bot = '<div class="bots"><button class="btn sec" data-a="traer" data-s="' + esc(slug) + '">Traer productos</button><a class="btn" href="#producto/nuevo/' + esc(slug) + '">Nuevo producto</a></div>';
+      main.innerHTML = volver("categorias", "Categorías y marcas") + h1(catNom(c), l.length ? bot : "") +
+        (l.length ? '<div><p class="cuenta">' + plu(l.length, "producto", "productos") + '</p><div class="grid">' + l.map(tarjetaP).join("") + "</div></div>" : '<div class="caja vacia"><h2>Todavía no hay nada en ' + catNom(c) + "</h2><p>Crea un producto nuevo aquí, o trae uno que ya tengas en otra categoría.</p>" + bot + "</div>") +
+        '<details class="tono"><summary><span class="tx"><b>Nombre y textos de la categoría</b><small>Lo que se lee en la tienda y en Google</small></span></summary><form data-s="cat" data-id="' + esc(slug) + '"><label class="cp">Nombre<input class="in" name="nombre" maxlength="40" value="' + esc(c.name) + '"></label><label class="cp">Título para Google<input class="in" name="titulo" maxlength="90" value="' + esc(c.title) + '"></label><label class="cp">Descripción corta<textarea class="in" name="intro" rows="2" maxlength="250">' + esc(c.intro) + '</textarea></label><label class="cp">Palabras con las que la buscan<input class="in" name="kw" maxlength="200" value="' + esc(c.keywords) + '"></label><button class="btn" type="submit">Guardar</button> ' + (c.n ? "" : '<button type="button" class="link peligro" data-a="cx">Borrar categoría</button>') + "</form></details>";
+    });
+  }
+  /* elegir productos de otras categorías y pasarlos a esta */
+  function traer(slug) {
+    var c = CAT.categorias.filter(function (x) { return x.slug === slug; })[0], nom = {}, sel = {}; CAT.categorias.forEach(function (x) { nom[x.slug] = catNom(x); });
+    var todos = vivos().filter(function (p) { return p.categoria !== slug; });
+    var d = ventana('<div class="cab"><h2>Traer productos a ' + catNom(c) + '</h2><button class="x" data-c aria-label="Cerrar">×</button></div><p class="sub">Cada producto va en una sola categoría: al traerlo, sale de la que tiene ahora.</p><input class="in" type="search" placeholder="Busca un producto o marca" aria-label="Buscar productos"><div class="eleg"></div><div class="fin"><button class="btn" data-ok disabled>Elige productos</button><button class="link" data-c>Cancelar</button></div>', "trae");
+    var pinta = function () { var q = norm($("input[type=search]", d).value); $(".eleg", d).innerHTML = todos.filter(function (p) { return !q || norm(p.marca + " " + p.producto + " " + p.subcategoria).indexOf(q) >= 0; }).map(function (p) { return '<label class="el"><input type="checkbox" value="' + p.id + '"' + (sel[p.id] ? " checked" : "") + '><span class="pf">' + lam(fotoDe(p), "m") + "</span><span class=\"tx\"><small>" + esc(p.marca) + "</small><b>" + esc(p.producto) + "</b><small>Está en " + nom[p.categoria] + "</small></span></label>"; }).join("") || "<p>No hay productos con eso.</p>"; };
+    pinta(); $("input[type=search]", d).addEventListener("input", pinta);
+    d.addEventListener("change", function (e) { if (e.target.type !== "checkbox") return; if (e.target.checked) sel[e.target.value] = 1; else delete sel[e.target.value]; var n = Object.keys(sel).length, b = $("[data-ok]", d); b.disabled = !n; b.textContent = n ? "Traer " + plu(n, "producto", "productos") : "Elige productos"; });
+    d.addEventListener("click", function (e) { if (e.target.closest("[data-c]")) d.close(); var b = e.target.closest("[data-ok]"); if (b) ocupado(b, api("POST", "categoria/" + slug + "/productos", { ids: Object.keys(sel).map(Number) })).then(function () { d.close(); aviso("Listo. Publica para que se vea en la tienda."); resumen(); return categoria(slug); }).catch(malo); });
+  }
+  /* ventanita de un solo nombre: categoría nueva, marca nueva o cambiar nombre */
+  function pideNombre(tit, val, boton, hacer) {
+    var d = ventana('<form method="dialog"><div class="cab"><h2>' + tit + '</h2><button type="button" class="x" data-c aria-label="Cerrar">×</button></div><label class="cp">Nombre<input class="in" name="n" maxlength="60" autocomplete="off" value="' + esc(val) + '"></label><button class="btn" type="submit">' + boton + "</button></form>", "chica"), f = $("form", d);
+    f.addEventListener("submit", function (e) { e.preventDefault(); e.stopPropagation(); var n = f.n.value.trim(); if (!n) { f.n.focus(); return; } ocupado($("button[type=submit]", f), hacer(n)).then(function (x) { d.close(); return x; }).catch(malo); });
+    d.addEventListener("click", function (e) { if (e.target.closest("[data-c]")) d.close(); }); f.n.select();
   }
   function equipo() {
     return api("GET", "equipo").then(function (d) {
@@ -403,7 +434,7 @@
     });
   }
   function bitacora() { return api("GET", "bitacora").then(function (d) { main.innerHTML = h1("Historial") + '<section class="caja">' + (d.bitacora.map(function (b) { return '<div class="bit"><p><b>' + esc(b.action) + "</b> " + esc(b.entity) + '</p><p class="sub">' + fecha(b.at) + " · " + esc(b.email) + (b.detail ? "<br>" + esc(b.detail) : "") + "</p></div>"; }).join("") || "<p>Todavía no hay movimientos.</p>") + "</section>"; }); }
-  var VISTAS = { inicio: inicio, pedidos: pedidos, productos: productos, producto: producto, editar: editar, inventario: inventario, clientas: clientas, mas: mas, ajustes: ajustes, categorias: categorias, equipo: equipo, bitacora: bitacora, stock: inventario };
+  var VISTAS = { inicio: inicio, pedidos: pedidos, productos: productos, producto: producto, editar: editar, inventario: inventario, clientas: clientas, mas: mas, ajustes: ajustes, categorias: categorias, categoria: categoria, equipo: equipo, bitacora: bitacora, stock: inventario };
 
   /* ---------- eventos ---------- */
   document.addEventListener("click", function (ev) {
@@ -426,11 +457,16 @@
     else if (a === "st") moverStock(b);
     else if (a === "zoom") lupa(+b.closest(".ir").dataset.vid);
     else if (a === "fi") { FI = FI === b.dataset.f ? "todos" : b.dataset.f; listaS(); }
+    else if (a === "traer") traer(b.dataset.s);
+    else if (a === "cat+") pideNombre("Nueva categoría", "", "Crear", function (n) { return api("POST", "categoria", { nombre: n }).then(function (x) { resumen(); location.hash = "#categoria/" + x.slug; }); });
+    else if (a === "mar+") pideNombre("Nueva marca", "", "Crear", function (n) { return api("POST", "marca", { nombre: n }).then(function () { aviso("Marca creada"); return categorias(); }); });
+    else if (a === "mnom") { var mr = b.closest("[data-nom]"); pideNombre("Cambiar nombre", mr.dataset.nom, "Guardar", function (n) { return api("PUT", "marca/" + mr.dataset.id, { nombre: n }).then(function () { aviso("Guardado"); resumen(); return categorias(); }); }); }
+    else if (a === "mver") { QPR = b.closest("[data-nom]").dataset.nom; VER = "todos"; CP = ""; location.hash = "#productos"; }
     else if (a === "limpiar") { QS = CI = ""; FI = "todos"; inventario().catch(malo); }
     else if (a === "csv") csv();
     else if (a === "salir") fetch("/api/auth/salir", { method: "POST" }).then(function () { location.href = "/"; });
     else if (a === "aqui") navigator.geolocation.getCurrentPosition(function (p) { $('[name="origen"]').value = p.coords.latitude.toFixed(5) + ", " + p.coords.longitude.toFixed(5); }, function () { aviso("No pudimos leer tu ubicación.", true); }, { enableHighAccuracy: true });
-    else if (a === "zx" || a === "mx" || a === "cx" || a === "ex") { if (!seguro(b)) return; var id = b.closest("[data-id]").dataset.id, w = { zx: ["zona/", ajustes], mx: ["marca/", categorias], cx: ["categoria/", categorias], ex: ["equipo/", equipo] }[a]; ocupado(b, api("DELETE", w[0] + encodeURIComponent(id))).then(function () { aviso("Listo"); resumen(); return w[1](); }).catch(malo); }
+    else if (a === "zx" || a === "mx" || a === "cx" || a === "ex") { if (!seguro(b)) return; var id = b.closest("[data-id]").dataset.id, w = { zx: ["zona/", ajustes], mx: ["marca/", categorias], cx: ["categoria/", function () { location.hash = "#categorias"; }], ex: ["equipo/", equipo] }[a]; ocupado(b, api("DELETE", w[0] + encodeURIComponent(id))).then(function () { aviso("Listo"); resumen(); return w[1](); }).catch(malo); }
   });
   var tm;
   document.addEventListener("input", function (ev) {
@@ -447,7 +483,7 @@
     var x = ev.target;
     if (x.dataset.f && x.files && x.files.length) { var fs = Array.prototype.slice.call(x.files); x.value = ""; agregarFotos(fs); return; }
     if (x.dataset.inv) { guardarCelda(x); return; }
-    if (x.dataset.act) { var on = x.checked, id = +x.dataset.act; api("PATCH", "producto/" + id, { activo: on }).then(function () { CAT.productos.forEach(function (p) { if (p.id === id) p.activo = on; }); aviso(on ? "Ya se ve en la tienda" : "Oculto en la tienda"); listaP(); resumen(); }).catch(function (e) { x.checked = !on; malo(e); }); return; }
+    if (x.dataset.act) { var on = x.checked, id = +x.dataset.act; api("PATCH", "producto/" + id, { activo: on }).then(function () { CAT.productos.forEach(function (p) { if (p.id === id) p.activo = on; }); aviso(on ? "Ya se ve en la tienda" : "Oculto en la tienda"); if ($("#lpr")) listaP(); else ruta(); resumen(); }).catch(function (e) { x.checked = !on; malo(e); }); return; }
     if (x.dataset.c) { var p = {}, val = x.dataset.c === "delivery" ? num(x.value) : x.value; if (typeof val === "number" && isNaN(val)) { aviso("Ese monto no es válido.", true); return; } p[x.dataset.c] = val; api("PATCH", "pedido/" + x.closest(".ped").dataset.id, p).then(function () { aviso("Guardado"); if (x.dataset.c === "delivery") return pedidos(); }).catch(malo); }
   });
   document.addEventListener("keydown", function (ev) {
@@ -466,8 +502,7 @@
     if (s === "gen") go("PUT", "ajustes", { whatsapp: f.whatsapp.value, tasa_bcv: num(f.tasa.value) }, ajustes);
     if (s === "del") { var o = f.origen.value.split(",").map(function (x) { return parseFloat(x); }); go("PUT", "ajustes", { delivery: { modo: f.modo.value, base: num(f.base.value), por_km: num(f.por_km.value), minimo: num(f.minimo.value), max_km: num(f.max_km.value), gratis_desde: num(f.gratis.value), origen: o.length === 2 && !isNaN(o[0]) && !isNaN(o[1]) ? { lat: o[0], lng: o[1] } : null } }, ajustes); }
     if (s === "zona") go(id ? "PUT" : "POST", "zona" + (id ? "/" + id : ""), { nombre: f.nombre.value, tarifa: num(f.tarifa.value) }, ajustes);
-    if (s === "marca") go("PUT", "marca/" + id, { nombre: f.nombre.value }, categorias);
-    if (s === "cat") go(id ? "PUT" : "POST", "categoria" + (id ? "/" + id : ""), { nombre: f.nombre.value, titulo: f.titulo.value, intro: f.intro.value, kw: f.kw.value }, categorias);
+    if (s === "cat") go("PUT", "categoria/" + id, { nombre: f.nombre.value, titulo: f.titulo.value, intro: f.intro.value, kw: f.kw.value }, function () { return categoria(id); });
     if (s === "equipo") go("POST", "equipo", { correo: f.correo.value, rol: f.rol.value }, equipo);
   });
   window.addEventListener("beforeunload", function (ev) { if ((ED && ED.sucio) || nPend) { ev.preventDefault(); ev.returnValue = ""; } });
