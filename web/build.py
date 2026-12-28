@@ -6,7 +6,10 @@ Genera la web estática de Belavi para GitHub Pages.
     python3 web/build.py --url https://belavi.github.io/belavi-web/
     python3 -m http.server -d web/_site 8000   # para verla en http://localhost:8000
 
+    python3 web/build.py --url https://belavi.pages.dev/ --api https://belavi.pages.dev/api/export   # en producción
+
 Fuentes de verdad (no se edita el HTML generado):
+  panel /admin (base D1)       en producción, con --api: catálogo, categorías, zonas, WhatsApp y tasa salen del panel
   supabase/seed/catalogo.csv   catálogo: una fila por tono/variante (el mismo CSV sirve de seed para Supabase)
   web/sitio.json               WhatsApp, tasa BCV, zonas, pagos, redes, FAQ, analítica
   web/src/                     estilos y JavaScript
@@ -87,6 +90,43 @@ def load():
     return cfg, out
 
 
+def load_api(url):
+    """Catálogo desde el panel (D1). Si no responde se detiene el build: la tienda se queda con la última versión buena."""
+    global CATEGORIAS, KW
+    import time, urllib.request
+    for i in range(5):
+        try:
+            rq = urllib.request.Request(url, headers={"User-Agent": "belavi-build", "Cache-Control": "no-cache"})
+            d = json.load(urllib.request.urlopen(rq, timeout=30))
+            break
+        except Exception as ex:
+            print("API no responde (%s), intento %d" % (ex, i + 1), file=sys.stderr)
+            time.sleep(4)
+    else:
+        sys.exit("No se pudo leer el catálogo del panel; se mantiene la versión publicada.")
+    if not d.get("productos"):
+        sys.exit("El panel devolvió un catálogo vacío; se mantiene la versión publicada.")
+    cfg = json.load(open(os.path.join(HERE, "sitio.json"), encoding="utf-8"))
+    cfg.update({k: v for k, v in d["cfg"].items()})
+    CATEGORIAS = [(c["slug"], c["nombre"], c["titulo"] or c["nombre"], c["intro"]) for c in d["categorias"]]
+    KW = {c["slug"]: c["kw"] for c in d["categorias"]}
+    out = []
+    for p in d["productos"]:
+        vs = p["variantes"]
+        for v in vs:
+            v["fotos"] = v["fotos"] or []
+            v["img"] = v["fotos"][0] if v["fotos"] else ""
+        if any(v["video"] for v in vs):
+            p["video"] = next(v["video"] for v in vs if v["video"])
+        precios = [v["precio"] for v in vs if v["precio"] is not None]
+        p["precio_min"], p["precio_max"] = (min(precios), max(precios)) if precios else (None, None)
+        p["stock"] = sum(v["stock"] for v in vs)
+        p["hex"] = next((v["hex"] for v in vs if v["stock"] > 0), vs[0]["hex"])
+        p["img"] = next((v["img"] for v in vs if v["stock"] > 0 and v["img"]), next((v["img"] for v in vs if v["img"]), ""))
+        out.append(p)
+    return cfg, out
+
+
 def img_size(rel):
     """Ancho y alto de una imagen local (webp/png/jpg) sin librerías, para width/height y evitar saltos de layout."""
     import struct
@@ -114,13 +154,15 @@ def mid(rel):
     """Versión mediana (600 px, `-m.webp`) de la foto principal para tarjetas y miniaturas, si existe."""
     if rel and rel.endswith(".webp"):
         m = rel[:-5] + "-m.webp"
+        if rel.startswith("/img/"):  # subida desde el panel: siempre tiene sus tres tamaños
+            return m
         if os.path.exists(os.path.join(HERE, "static", m)):
             return m
     return rel
 
 
 def src(pre, u):
-    return u if not u or u.startswith(("http://", "https://")) else pre + u
+    return u if not u or u.startswith(("http://", "https://", "/")) else pre + u
 
 
 def usd(x):
@@ -144,6 +186,8 @@ def wa_link(cfg, text):
 # ---------------------------------------------------------------- piezas
 ICON_SEARCH = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5 16.5 16.5"/></svg>'
 ICON_BAG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>'
+ICON_USER = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1-4 4-6 7.5-6s6.500 2 7.500 6"/></svg>'
+ICON_G = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.540 0 6.710 1.220 9.210 3.600l6.850-6.850C35.900 2.380 30.470 0 24 0 14.620 0 6.510 5.380 2.560 13.220l7.980 6.190C12.430 13.720 17.740 9.500 24 9.500z"/><path fill="#4285F4" d="M46.980 24.550c0-1.570-.150-3.090-.380-4.550H24v9.020h12.940c-.580 2.960-2.260 5.480-4.780 7.180l7.730 6c4.510-4.180 7.090-10.360 7.090-17.650z"/><path fill="#FBBC05" d="M10.530 28.590c-.480-1.450-.760-2.990-.760-4.590s.270-3.140.760-4.590l-7.980-6.190C.920 16.460 0 20.120 0 24c0 3.880.920 7.540 2.560 10.780l7.970-6.190z"/><path fill="#34A853" d="M24 48c6.480 0 11.930-2.130 15.890-5.810l-7.730-6c-2.150 1.450-4.920 2.300-8.160 2.300-6.260 0-11.570-4.220-13.470-9.910l-7.980 6.190C6.510 42.620 14.620 48 24 48z"/></svg>'
 ICON_PLUS = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>'
 ICON_X = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>'
 ICON_WA = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-13.5 7.8L3 21l1.3-4.4A9 9 0 1 1 21 12z"/><path d="M9 10a4 4 0 0 0 5 5"/></svg>'
@@ -191,6 +235,7 @@ def header(pre, active):
   <nav class="nav" aria-label="Principal">{links}</nav>
   <div class="header-actions">
     <button class="icon-btn js-open-search" type="button" aria-label="Buscar">{ICON_SEARCH}</button>
+    <a class="icon-btn" href="{pre}cuenta/" aria-label="Tu cuenta">{ICON_USER}</a>
     <button class="icon-btn js-open-cart" type="button" aria-label="Tu pedido">{ICON_BAG}<span class="cart-count js-cart-count" data-n="0">0</span></button>
   </div>
 </div></header>'''
@@ -205,7 +250,7 @@ def footer(cfg, pre):
     return f'''<footer class="site-footer"><div class="wrap">
   <div class="foot-grid">
     <div><img src="{pre}brand/imagotipo-rosa.svg" alt="Belavi" width="88" height="26" loading="lazy"><p class="handle">@belavi.ve</p><div class="foot-redes">{redes}</div></div>
-    <div><p class="foot-h">La tienda</p><nav class="foot-links" aria-label="Pie de página"><a href="{pre}tienda/">Tienda</a><a href="{pre}como-comprar/">Cómo comprar</a><a href="{pre}nosotras/">Nosotras</a></nav></div>
+    <div><p class="foot-h">La tienda</p><nav class="foot-links" aria-label="Pie de página"><a href="{pre}tienda/">Tienda</a><a href="{pre}como-comprar/">Cómo comprar</a><a href="{pre}nosotras/">Nosotras</a><a href="{pre}cuenta/">Tu cuenta</a><a href="{pre}privacidad/">Privacidad</a></nav></div>
     <div><p class="foot-h">Categorías</p><nav class="foot-links" aria-label="Categorías"><a href="{pre}tienda/labios/">Labios</a><a href="{pre}tienda/rostro/">Rostro</a><a href="{pre}tienda/ojos/">Ojos</a></nav></div>
     <div><p class="foot-h">Entregas</p><p>Envíos a toda Venezuela · Delivery en Maracaibo y Villa del Rosario</p><p class="foot-h" style="margin-top:10px">{tasa}</p></div>
   </div>
@@ -234,7 +279,7 @@ def layers(pre):
 </div></div>'''
 
 
-def page(cfg, path, title, desc, body, pre, active="", jsonld=None, noindex=False, extra_head="", og_type="website", og_image=None):
+def page(cfg, path, title, desc, body, pre, active="", jsonld=None, noindex=False, extra_head="", og_type="website", og_image=None, extra_js=""):
     base = (cfg.get("url_base") or "").rstrip("/") + "/" if cfg.get("url_base") else ""
     canon = base + path if base else ""
     an = cfg.get("analitica") or {}
@@ -249,7 +294,7 @@ def page(cfg, path, title, desc, body, pre, active="", jsonld=None, noindex=Fals
     if canon:
         og.append(("og:url", canon))
     if base:
-        og.append(("og:image", (og_image if og_image and og_image.startswith("http") else base + (og_image or "brand/og.png"))))
+        og.append(("og:image", (og_image if og_image and og_image.startswith("http") else base + (og_image or "brand/og.png").lstrip("/"))))
     head += ['<meta property="%s" content="%s">' % (k, e(v)) for k, v in og]
     head.append('<meta name="twitter:card" content="summary_large_image">')
     for j in (jsonld or []):
@@ -283,7 +328,7 @@ def page(cfg, path, title, desc, body, pre, active="", jsonld=None, noindex=Fals
 {footer(cfg, pre)}
 {layers(pre)}
 <script>window.BELAVI={json.dumps(conf)}</script>
-<script src="{pre}assets/app.js?v={VERSION}" defer></script>
+<script src="{pre}assets/app.js?v={VERSION}" defer></script>{extra_js}
 </body>
 </html>
 '''
@@ -328,7 +373,7 @@ def ld_product(cfg, p):
          "sku": p["variantes"][0]["sku"]}
     imgs = [f for v in p["variantes"] for f in (v.get("fotos") or ([v["img"]] if v["img"] else []))]
     if imgs and cfg.get("url_base"):
-        d["image"] = [x if x.startswith("http") else base + x for x in dict.fromkeys(imgs)][:8]
+        d["image"] = [x if x.startswith("http") else base + x.lstrip("/") for x in dict.fromkeys(imgs)][:8]
     if p["precio_min"] is not None:
         avail = "https://schema.org/InStock" if p["stock"] > 0 else "https://schema.org/OutOfStock"
         seller = {"@type": "Organization", "name": "Belavi"}
@@ -600,13 +645,16 @@ def carrito(cfg):
     <div class="field"><label for="f-tel">Teléfono</label><input class="input" id="f-tel" name="telefono" type="tel" inputmode="tel" autocomplete="tel" placeholder="0414 000 0000" required><p class="err" hidden>Escribe un teléfono de 11 dígitos, ej. 0414 123 4567.</p></div>
     <fieldset><legend class="h2">¿Cómo lo <span class="pill">recibes</span>?</legend>
       <label class="opt"><input type="radio" name="entrega" value="delivery" checked><span><b>Delivery en Maracaibo o Villa del Rosario</b>Coordinamos día y hora por WhatsApp. El costo depende de la zona.</span></label>
-      <div class="sub js-sub-delivery"><div class="field"><label for="f-zona">Zona de entrega</label><select class="input" id="f-zona" name="zona">{zonas}</select></div></div>
+      <div class="sub js-sub-delivery"><div class="field"><label for="f-zona">Zona de entrega</label><select class="input" id="f-zona" name="zona">{zonas}</select></div>
+        <div class="field" style="margin-top:12px"><label for="f-ref">Punto de referencia (opcional)</label><input class="input" id="f-ref" name="referencia" maxlength="200" placeholder="Ej. detrás del Sambil, casa azul"></div>
+        <button class="btn btn-secondary btn-sm js-geo" type="button" style="margin-top:12px">Usar mi ubicación</button><p class="small js-geo-txt" style="margin-top:8px" aria-live="polite">Opcional: nos ayuda a llegar y a calcular el delivery.</p></div>
       <label class="opt"><input type="radio" name="entrega" value="envio"><span><b>Envío a toda Venezuela</b>Por encomienda. Te damos el número de guía cuando salga.</span></label>
       <div class="sub js-sub-envio" hidden><div class="field"><label for="f-ciudad">Ciudad</label><input class="input" id="f-ciudad" name="ciudad" autocomplete="address-level2"><p class="err" hidden>Escribe tu ciudad.</p></div>
       <div class="field" style="margin-top:12px"><label for="f-estado">Estado</label><select class="input" id="f-estado" name="estado">{estados}</select></div><p class="small" style="margin-top:8px">Te cotizamos la encomienda por WhatsApp según tu ciudad.</p></div>
     </fieldset>
     <fieldset><legend class="h2">¿Cómo <span class="pill">pagas</span>?</legend>{pagos}</fieldset>
     <div class="card summary"><p class="h3" style="margin:0">Resumen del pedido</p><div class="js-lines"></div><div class="js-totals"></div></div>
+    <p class="err js-order-err" role="alert" hidden></p>
     <button class="btn btn-primary btn-block" type="submit">Confirmar y abrir WhatsApp</button>
     <p class="small">Al confirmar te damos un código para seguir tu pedido por WhatsApp.</p>
   </form>
@@ -620,6 +668,70 @@ def carrito(cfg):
 </section>
 </div>'''
     return page(cfg, "carrito/", "Tu pedido | Belavi", "Revisa tu pedido y envíalo por WhatsApp.", body, pre, "", noindex=True)
+
+
+def cuenta(cfg):
+    pre = "../"
+    zonas = "".join("<option>%s</option>" % e(z["nombre"]) for z in cfg.get("zonas_delivery") or [])
+    body = f'''<div class="wrap js-cuenta" style="max-width:640px">
+<h1 class="h2" style="margin-top:18px;font-size:28px">Tu <span class="pill pill-fuscia">cuenta</span></h1>
+<p class="err js-c-error" role="alert" hidden></p>
+<p class="small js-c-load">Cargando…</p>
+<noscript><p class="serif">Para entrar a tu cuenta necesitas activar JavaScript en el navegador.</p></noscript>
+<section class="js-c-out" hidden>
+  <div class="card empty"><img src="{pre}brand/mascota-pose-3.svg" alt="" width="140" height="170" style="margin:0 auto 10px">
+    <h2>Guarda tus datos y sigue tus <span class="pill">pedidos</span></h2><p class="serif">Entra con Google y no vuelves a llenar tus datos. Tener cuenta es opcional: también puedes comprar sin ella.</p>
+    <a class="btn btn-google btn-block js-google" href="/api/auth/entrar">{ICON_G}Continuar con Google</a>
+    <div class="js-inapp" hidden style="margin-top:12px"><p class="serif"><b>Abre esta página en tu navegador.</b> Google no deja entrar desde Instagram, Facebook ni TikTok. Toca los tres puntitos y elige “Abrir en el navegador”.</p><button class="btn btn-secondary btn-sm js-copy" type="button">Copiar el enlace</button></div>
+    <p class="small" style="margin-top:12px">Google nos da tu nombre y tu correo; nunca tu contraseña. Mira nuestra <a href="{pre}privacidad/">política de privacidad</a>.</p></div>
+</section>
+<section class="js-c-in" hidden>
+  <div class="card summary"><p class="label">Entraste como</p><p class="js-c-mail" style="font-weight:800;overflow-wrap:anywhere"></p><div class="actions" style="margin-top:12px"><a class="btn btn-dark btn-sm js-c-admin" href="/admin/" hidden>Ir al panel</a><button class="btn btn-secondary btn-sm js-c-salir" type="button">Cerrar sesión</button></div></div>
+  <section class="js-c-ped" style="margin-top:26px"><h2 class="h2">Tus <span class="pill">pedidos</span></h2><div class="js-c-pedidos stack"></div></section>
+  <h2 class="h2" style="margin-top:26px">Tus <span class="pill">datos</span></h2><p class="serif js-c-nuevo" hidden>Termina de llenarlos una sola vez y los usamos en tus próximos pedidos.</p>
+  <form class="form js-c-form" novalidate>
+    <div class="field"><label for="c-nombre">Nombre</label><input class="input" id="c-nombre" name="nombre" autocomplete="given-name" maxlength="60" required></div>
+    <div class="field"><label for="c-apellido">Apellido</label><input class="input" id="c-apellido" name="apellido" autocomplete="family-name" maxlength="60" required></div>
+    <div class="field"><label for="c-tel">Teléfono (WhatsApp)</label><input class="input" id="c-tel" name="telefono" type="tel" inputmode="tel" autocomplete="tel" placeholder="0414 000 0000" required></div>
+    <div class="field"><label for="c-genero">Género (opcional)</label><select class="input" id="c-genero" name="genero"><option value="">Elige</option><option value="mujer">Mujer</option><option value="hombre">Hombre</option><option value="prefiero_no_decir">Prefiero no decir</option></select></div>
+    <div class="field"><label for="c-cumple">Fecha de cumpleaños (opcional)</label><input class="input" id="c-cumple" name="cumple" type="date" autocomplete="bday"></div>
+    <div class="field"><label for="c-zona">Zona de entrega (opcional)</label><select class="input" id="c-zona" name="zona"><option value="">Elige</option>{zonas}</select></div>
+    <div class="field"><label for="c-ref">Punto de referencia (opcional)</label><input class="input" id="c-ref" name="referencia" maxlength="200"></div>
+    <label class="opt"><input type="checkbox" name="promos"><span><b>Avísenme de novedades y promos</b>Por WhatsApp o correo. Lo quitas cuando quieras.</span></label>
+    <p class="err js-c-ferr" role="alert" hidden></p>
+    <button class="btn btn-primary btn-block" type="submit">Guardar mis datos</button>
+    <button class="link-btn js-c-borrar" type="button">Borrar mi cuenta</button>
+  </form>
+</section>
+</div>'''
+    return page(cfg, "cuenta/", "Tu cuenta | Belavi", "Entra con Google para guardar tus datos y seguir tus pedidos en Belavi.", body, pre, "", noindex=True,
+                extra_js='<script src="%sassets/cuenta.js?v=%s" defer></script>' % (pre, VERSION))
+
+
+def privacidad(cfg):
+    pre = "../"
+    bc = [("Inicio", ""), ("Privacidad", "privacidad/")]
+    secs = [
+        ("Qué datos guardamos", "Si entras con Google recibimos tu nombre, tu correo y un identificador de tu cuenta. No vemos tu contraseña ni tus contactos, archivos o correos. Tú decides si agregas tu teléfono, género, fecha de cumpleaños, zona de entrega y punto de referencia. Si haces un pedido, con cuenta o sin ella, guardamos tu nombre, teléfono, lo que pediste, cómo pagas y a dónde va. Tu ubicación solo la guardamos si tocas “Usar mi ubicación” en el pedido."),
+        ("Para qué los usamos", "Para preparar, cobrar y entregar tus pedidos, mostrarte los anteriores, atenderte por WhatsApp y calcular el delivery. Solo te mandamos novedades y promos si marcaste esa casilla."),
+        ("Quién los ve", "El equipo de Belavi. No vendemos tus datos ni los usamos para publicidad de otras empresas. Para entregar un pedido le damos al delivery o a la encomienda solo lo necesario: nombre, teléfono y dirección. La tienda funciona con servicios de Cloudflare, que guarda la base de datos, y de Google, para entrar a tu cuenta."),
+        ("Cookies", "Usamos solo las necesarias para mantener tu sesión abierta. El carrito se guarda en tu propio teléfono o computadora. Para evitar abusos contamos los intentos de pedido con una huella cifrada de tu conexión, no con tu IP a la vista."),
+        ("Cuánto tiempo", "Tu cuenta existe hasta que la borres. Los pedidos los conservamos como registro de ventas."),
+        ("Cómo los cambias o los borras", "En “Tu cuenta” puedes corregir tus datos o borrar la cuenta al momento. Al borrarla se eliminan tu correo y tu perfil; los pedidos que ya hiciste quedan en nuestro registro de ventas. Si quieres que borremos también esos datos, escríbenos por Instagram a @belavi.ve o por WhatsApp. También puedes quitarle el acceso a Belavi desde los ajustes de seguridad de tu cuenta de Google."),
+    ]
+    cuerpo = "".join('<section class="card summary"><h2 class="h3" style="margin-top:0">%s</h2><p class="serif">%s</p></section>' % (e(a), e(b)) for a, b in secs)
+    body = f'''{crumbs(pre, bc)}
+<div class="wrap" style="max-width:760px"><h1 class="h2" style="margin-top:18px;font-size:30px">Política de <span class="pill pill-fuscia">privacidad</span></h1>
+<p class="serif" style="margin-bottom:16px">Belavi es una tienda de maquillaje en Maracaibo, Venezuela. Aquí te contamos, sin enredos, qué hacemos con tus datos.</p>
+<div class="stack">{cuerpo}</div><p class="small" style="margin-top:16px">Última actualización: 28 de diciembre de 2026.</p></div>'''
+    return page(cfg, "privacidad/", "Política de privacidad | Belavi", "Qué datos guarda Belavi, para qué los usa y cómo los cambias o los borras.", body, pre, "", [ld_crumbs(cfg, bc)])
+
+
+ADMIN_HTML = '''<!doctype html>
+<html lang="es-VE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex">
+<title>Panel | Belavi</title><meta name="theme-color" content="#FFF6FA"><link rel="icon" href="/brand/isotipo-fuscia.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/brand/icon-180.png">
+<link rel="stylesheet" href="/admin/app.css?v=%s"></head><body><div id="app"><p class="cargando">Cargando el panel…</p></div><div id="avisos" aria-live="polite"></div><script src="/admin/app.js?v=%s" defer></script></body></html>
+'''
 
 
 def notfound(cfg):
@@ -652,18 +764,19 @@ def main():
     global VERSION
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", help="URL pública del sitio (canonical, sitemap, Open Graph). Ej: https://usuario.github.io/belavi-web/")
+    ap.add_argument("--api", help="Lee el catálogo del panel. Ej: https://belavi.pages.dev/api/export")
     a = ap.parse_args()
-    cfg, prods = load()
+    cfg, prods = load_api(a.api) if a.api else load()
     if a.url:
         cfg["url_base"] = a.url
     import hashlib  # versión = huella del CSS+JS: si cambian, el navegador baja la versión nueva
     h = hashlib.sha1()
-    for fn in ("belavi.css", "app.js"):
+    for fn in ("belavi.css", "app.js", "cuenta.js", "admin.js", "admin.css"):
         h.update(open(os.path.join(HERE, "src", fn), "rb").read())
     VERSION = h.hexdigest()[:8]
     os.makedirs(OUT, exist_ok=True)
     copytree(os.path.join(HERE, "static"), OUT)
-    for fn in ("belavi.css", "app.js"):
+    for fn in ("belavi.css", "app.js", "cuenta.js"):
         os.makedirs(os.path.join(OUT, "assets"), exist_ok=True)
         shutil.copyfile(os.path.join(HERE, "src", fn), os.path.join(OUT, "assets", fn))
 
@@ -676,6 +789,13 @@ def main():
     write("como-comprar/index.html", como(cfg))
     write("nosotras/index.html", nosotras(cfg))
     write("carrito/index.html", carrito(cfg))
+    write("cuenta/index.html", cuenta(cfg))
+    write("privacidad/index.html", privacidad(cfg))
+    write("admin/index.html", ADMIN_HTML % (VERSION, VERSION))
+    shutil.copyfile(os.path.join(HERE, "src", "admin.js"), os.path.join(OUT, "admin", "app.js"))
+    shutil.copyfile(os.path.join(HERE, "src", "admin.css"), os.path.join(OUT, "admin", "app.css"))
+    write("_routes.json", json.dumps({"version": 1, "include": ["/api/*", "/img/*", "/admin", "/admin/*"], "exclude": []}))
+    write("_headers", "/*\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=(self)\n")
     write("404.html", notfound(cfg))
     write(".nojekyll", "")
 
@@ -690,12 +810,12 @@ def main():
     base = (cfg.get("url_base") or "").rstrip("/") + "/"
     hoy = date.today().isoformat()
     urls = [""] + ["tienda/"] + ["tienda/%s/" % c[0] for c in CATEGORIAS if any(p["categoria"] == c[0] for p in prods)] + \
-           ["producto/%s/" % p["slug"] for p in prods] + ["como-comprar/", "nosotras/"]
+           ["producto/%s/" % p["slug"] for p in prods] + ["como-comprar/", "nosotras/", "privacidad/"]
     if cfg.get("url_base"):
         write("sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
               "".join("  <url><loc>%s%s</loc><lastmod>%s</lastmod></url>\n" % (base, u, hoy) for u in urls) + "</urlset>\n")
         ruta = re.sub(r"^https?://[^/]+", "", base)
-        write("robots.txt", "User-agent: *\nDisallow: %scarrito/\nSitemap: %ssitemap.xml\n" % (ruta, base))
+        write("robots.txt", "User-agent: *\nDisallow: %scarrito/\nDisallow: %sapi/\nDisallow: %sadmin/\nSitemap: %ssitemap.xml\n" % (ruta, ruta, ruta, base))
     else:
         write("robots.txt", "User-agent: *\nDisallow: /carrito/\n")
         print("Aviso: sin --url ni url_base no se genera sitemap.xml ni canonical.", file=sys.stderr)

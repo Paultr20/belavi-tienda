@@ -1,9 +1,37 @@
-# Web estática de Belavi (GitHub Pages)
+# Web de Belavi (Cloudflare Pages + D1)
 
-La tienda en HTML puro, hecha a partir de las pantallas de Claude Design ("Belavi home móvil" y "Belavi Escritorio"), para salir a vender ya mientras se construye la versión con base de datos (Fase 5: Next.js + Supabase, ver `docs/brief_web.md`).
+Tienda en HTML estático (rápida y buena para Google) con un servidor pequeño para cuentas, pedidos y panel.
 
-**Qué es:** catálogo, buscador, página por producto, carrito y pedido que se cierra por WhatsApp.
-**Qué no es todavía:** no guarda pedidos en una base de datos, no descuenta stock sola y no tiene panel admin. El código del pedido (`BLV-AAMMDD-123`) lo genera el navegador; el control lo lleva Viky en WhatsApp.
+| Pieza | Dónde |
+|---|---|
+| Páginas de la tienda | `web/build.py` + `web/src/` → `web/_site` |
+| Servidor (Pages Functions) | `functions/` (rutas) y `server/` (lógica) |
+| Base de datos | D1 `belavi-db`, esquema en `d1/migrations/` |
+| Panel | `https://belavi.pages.dev/admin/` (`web/src/admin.js`) |
+
+## Quién manda sobre el catálogo
+
+**El panel.** Productos, tonos, precios, stock, fotos, categorías, zonas, WhatsApp y tasa BCV se cambian en `/admin/`. Precio, stock y lo oculto se ven al momento; textos, fotos y productos nuevos salen con el botón **Publicar** (reconstruye la tienda leyendo `/api/export`).
+`supabase/seed/catalogo.csv` y `web/galeria.json` fueron la carga inicial: editarlos ya no cambia la tienda.
+En `web/sitio.json` quedan: redes, formas de pago, preguntas frecuentes y analítica.
+
+## Entrar y permisos
+
+- Entrar con Google (`/api/auth/entrar`), sin contraseñas nuestras. El servidor verifica firma, sitio, vencimiento y correo verificado.
+- Administra quien esté en la tabla `staff`: `owner` (todo) o `staff` (catálogo, stock, pedidos y clientas). Se maneja en Más → Quién administra.
+- La sesión del equipo dura 7 días; la de clientas, 30.
+
+## Variables en Cloudflare (Pages → belavi → Settings)
+
+`GOOGLE_CLIENT_ID` (público), `SALT` y `DEPLOY_HOOK` (secretas), y la base D1 conectada como `DB`.
+
+## Probar en local
+
+`tests/local.sh` levanta todo en `http://localhost:8788` con D1 y un Google falso; luego `node tests/api.mjs`, `node tests/vence.mjs` y `node tests/navegador.cjs`.
+
+---
+
+# Notas de la versión estática
 
 ## Cómo se edita (sin tocar HTML)
 
