@@ -56,7 +56,41 @@
   var catalogo = null;
   function getCatalogo() {
     if (catalogo) return Promise.resolve(catalogo);
-    return fetch(PRE + "assets/catalogo.json").then(function (r) { return r.json(); }).then(function (d) { catalogo = d; return d; });
+    return enVivo().then(function (ok) { return ok ? catalogo : fetch(PRE + "assets/catalogo.json").then(function (r) { return r.json(); }).then(function (d) { catalogo = d; return d; }); });
+  }
+  /* precios, stock y WhatsApp como están ahora mismo en el panel; si falla, la página se queda con lo publicado */
+  var vivoP = null, VIVO = null;
+  function enVivo() {
+    if (!vivoP) vivoP = fetch("/api/catalogo").then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (d) {
+      if (!d || !Array.isArray(d.p) || !d.p.length) throw 0;
+      VIVO = d; catalogo = d.p; B.tasa = d.tasa; if (d.wa) B.wa = d.wa; return true;
+    }).catch(function () { return false; });
+    return vivoP;
+  }
+  function pintarVivo() {
+    $$(".pcard").forEach(function (c) {
+      var p = findP(c.getAttribute("data-slug")); if (!p) { c.remove(); return; }
+      var ps = p.v.map(function (v) { return v.p; }).filter(function (x) { return x != null; }), min = ps.length ? Math.min.apply(null, ps) : null, max = ps.length ? Math.max.apply(null, ps) : null;
+      var hay = p.v.some(function (v) { return v.s > 0; }), box = $(".pimg", c), tag = $(".tag", box), btn = $(".js-add", c);
+      c.setAttribute("data-precio", min == null ? 9999 : min); c.setAttribute("data-stock", hay ? "1" : "0");
+      $(".price", c).innerHTML = min == null ? '<span class="ask">Precio por WhatsApp</span>' : '<span class="usd">' + (max !== min ? "<small>Desde </small>" : "") + usd(min) + "</span>" + (bs(min) ? '<span class="bs">' + bs(min) + "</span>" : "");
+      if (hay && tag) tag.remove(); if (!hay && !tag) { tag = document.createElement("span"); tag.className = "tag"; tag.textContent = "Sin stock"; box.appendChild(tag); }
+      if ((!hay || min == null) && btn) btn.remove();
+      if (hay && min != null && !btn) { btn = document.createElement("button"); btn.type = "button"; btn.className = "add js-add"; btn.setAttribute("data-slug", p.slug); btn.setAttribute("aria-label", "Agregar " + p.producto + " al pedido"); btn.textContent = "+"; $(".row", c).appendChild(btn); }
+    });
+    $$(".js-wa").forEach(function (a) { if (a.getAttribute("data-wa")) a.href = waUrl(a.getAttribute("data-wa")); });
+    var sel = $("#f-zona"); if (sel && VIVO.zonas) {
+      var prev = sel.value; sel.innerHTML = VIVO.zonas.map(function (z) { return '<option value="' + esc(z.nombre) + '" data-fee="' + (z.tarifa_usd == null ? "" : z.tarifa_usd) + '">' + esc(z.nombre) + (z.tarifa_usd != null ? " · " + usd(z.tarifa_usd) : "") + "</option>"; }).join("");
+      if (prev) sel.value = prev; if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+    }
+    ponerCarrito();
+  }
+  /* el carrito guardado se pone al día: precio nuevo, stock nuevo, y fuera lo que ya no se vende */
+  function ponerCarrito() {
+    var c = load(), antes = JSON.stringify(c), idx = {};
+    catalogo.forEach(function (p) { p.v.forEach(function (v) { idx[v.sku] = v; }); });
+    c = c.filter(function (l) { var v = idx[l.sku]; if (!v || v.s < 1 || v.p == null) return false; l.p = v.p; l.s = v.s; l.q = Math.min(l.q, v.s); if (v.i) l.i = v.i; return true; });
+    if (JSON.stringify(c) !== antes) { save(c); renderCheckout(); if ($(".cart-layer.open")) renderCart(); }
   }
   function findP(slug) { return (catalogo || []).filter(function (p) { return p.slug === slug; })[0]; }
 
@@ -329,17 +363,44 @@
       if (!d) return; ev.preventDefault(); cur = (cur + d + p.v.length) % p.v.length; draw(); $$(".js-tono", el)[cur].focus();
     });
     draw();
+    enVivo().then(function (ok) {
+      if (!ok) return;
+      var n = findP(p.slug), idx = {}, bar = $(".js-add-pdp", el);
+      if (n) n.v.forEach(function (v) { idx[v.sku] = v; });
+      p.v.forEach(function (v) { var x = idx[v.sku]; v.s = x ? x.s : 0; if (x) v.p = x.p; });
+      $$(".js-tono", el).forEach(function (b, i) { b.setAttribute("data-agotado", p.v[i].s ? "0" : "1"); });
+      var tag = $(".pdp-media .tag", el), hay = p.v.some(function (v) { return v.s > 0; }); if (tag) tag.hidden = hay;
+      var v = p.v[cur];
+      if (!v.s && isNaN(tq)) { var k = p.v.findIndex(function (z) { return z.s > 0; }); if (k >= 0) { cur = k; draw(); return; } }
+      $(".js-stock", el).textContent = v.s ? (v.s === 1 ? "Queda 1" : "Quedan " + v.s) : "Sin stock ahora mismo";
+      if (v.p != null) { $$(".js-price", el).forEach(function (x) { x.textContent = usd(v.p); }); var b2 = $(".js-bs", el); if (b2) b2.textContent = bs(v.p) ? bs(v.p) + " · a tasa BCV de hoy" : ""; }
+      if (bar) { bar.disabled = !v.s; bar.textContent = v.s ? "Agregar" : "Sin stock"; }
+    });
   }
 
   /* ---------- pedido ---------- */
+  var GEO = null, COTIZ = null, cotN = 0;
+  function cotizar() {
+    var f = $(".js-order"); if (!f || f.entrega.value !== "delivery" || !f.zona.value) { COTIZ = null; return; }
+    if (!VIVO || !(GEO || VIVO.gratis)) return;
+    var n = ++cotN, b = { zona: f.zona.value, subtotal: totals(load()) }; if (GEO) { b.lat = GEO.lat; b.lng = GEO.lng; }
+    fetch("/api/delivery", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (n !== cotN) return; COTIZ = d; pintarTotales();
+      var t = $(".js-geo-txt"); if (t && GEO) t.textContent = d && d.delivery != null ? "Ubicación guardada" + (d.km ? " (a unos " + String(d.km).replace(".", ",") + " km)" : "") + ". Delivery: " + usd(d.delivery) + "." : d && d.lejos ? "Estás fuera de nuestra ruta normal: te confirmamos el costo por WhatsApp." : "Ubicación guardada. Te confirmamos el costo por WhatsApp.";
+    }).catch(function () {});
+  }
   function renderCheckout() {
     var box = $(".js-checkout"); if (!box) return;
     var c = load(), form = $(".js-order", box);
     $(".js-cart-empty", box).hidden = !!c.length; form.hidden = !c.length;
     if (!c.length) return;
     $(".js-lines", box).innerHTML = c.map(function (l, i) { return lineHTML(l, i, true); }).join("");
+    pintarTotales(); cotizar();
+  }
+  function pintarTotales() {
+    var box = $(".js-checkout"), c = load(), form = $(".js-order", box); if (!box || !c.length) return;
     var t = totals(c), env = form.entrega.value, fee = null;
-    if (env === "delivery") { var o = form.zona.selectedOptions[0]; fee = o && o.getAttribute("data-fee") !== "" ? +o.getAttribute("data-fee") : null; }
+    if (env === "delivery") { var o = form.zona.selectedOptions[0]; fee = o && o.getAttribute("data-fee") !== "" ? +o.getAttribute("data-fee") : null; if (COTIZ && COTIZ.delivery != null) fee = COTIZ.delivery; }
     var envLbl = env === "delivery" ? "Delivery · " + form.zona.value : "Encomienda";
     var tot = fee != null ? t + fee : t;
     $(".js-totals", box).innerHTML = '<div class="r"><span>Subtotal</span><span>' + usd(t) + '</span></div><div class="r"><span>' + esc(envLbl) + '</span><span class="muted">' + (fee != null ? usd(fee) : "por confirmar") + "</span></div>" +
@@ -358,11 +419,31 @@
     check(f.telefono, /^(0?4\d{9}|58\d{10})$/.test(tel));
     if (f.entrega.value === "envio") check(f.ciudad, f.ciudad.value.trim().length > 1);
     if (!ok) return;
-    var c = load(), t = totals(c), cod = codigo();
-    var items = c.map(function (l) { return l.q + "× " + l.m + " " + l.n + " (" + l.v + ")"; }).join(", ");
-    var entrega = f.entrega.value === "delivery" ? "Delivery en " + f.zona.value : "Envío por encomienda a " + f.ciudad.value.trim() + ", " + f.estado.value;
+    var c = load(), btn = $('button[type="submit"]', f), er = $(".js-order-err"), del = f.entrega.value === "delivery";
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = "Guardando tu pedido…"; er.hidden = true;
+    var b = { items: c.map(function (l) { return { sku: l.sku, q: l.q }; }), nombre: f.nombre.value.trim(), telefono: f.telefono.value.trim(), entrega: f.entrega.value, pago: f.pago.value };
+    if (del) { b.zona = f.zona.value; b.referencia = f.referencia.value.trim(); if (GEO) { b.lat = GEO.lat; b.lng = GEO.lng; } } else { b.ciudad = f.ciudad.value.trim(); b.estado = f.estado.value; }
+    function listo() { btn.disabled = false; btn.textContent = "Confirmar y abrir WhatsApp"; }
+    function falla(m) { listo(); er.textContent = m; er.hidden = false; er.scrollIntoView({ block: "center", behavior: REDUCE ? "auto" : "smooth" }); }
+    fetch("/api/pedido", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) { return { s: r.status, d: d }; });
+    }).then(function (r) {
+      if (r.s === 200) { listo(); cerrar(f, c, r.d.codigo, r.d.subtotal, r.d.delivery); return; }
+      if (r.d.faltan) {
+        var q = {}; r.d.faltan.forEach(function (x) { q[x.sku] = x.disp; });
+        save(load().filter(function (l) { if (!(l.sku in q)) return true; l.s = q[l.sku]; l.q = Math.min(l.q, l.s); return l.s > 0; })); renderCheckout();
+      }
+      if (r.s >= 400 && r.s < 500 && r.d.error) { falla(r.d.error); return; }
+      throw 0;
+    }).catch(function () { listo(); cerrar(f, c, codigo(), totals(c), null, true); }); /* sin conexión con el servidor: el pedido igual sale por WhatsApp */
+  }
+  function cerrar(f, c, cod, t, fee, sinGuardar) {
+    var items = c.map(function (l) { return l.q + "× " + l.m + " " + l.n + " (" + l.v + ")"; }).join(", "), ref = f.referencia.value.trim();
+    var entrega = f.entrega.value === "delivery" ? "Delivery en " + f.zona.value + (ref ? ", " + ref : "") + (fee != null ? " (" + usd(fee) + ")" : "") : "Envío por encomienda a " + f.ciudad.value.trim() + ", " + f.estado.value;
     var msg = "Hola Belavi 💕 Soy " + f.nombre.value.trim() + ". Pedido " + cod + ": " + items + ". Subtotal " + usd(t) +
-      (B.tasa ? " (" + bs(t) + " a tasa BCV)" : "") + ". Pago: " + f.pago.value + ". Entrega: " + entrega + ". Mi teléfono: " + f.telefono.value.trim() + ".";
+      (B.tasa ? " (" + bs(t) + " a tasa BCV)" : "") + ". Pago: " + f.pago.value + ". Entrega: " + entrega + ". Mi teléfono: " + f.telefono.value.trim() + "." +
+      (GEO && f.entrega.value === "delivery" ? " Mi ubicación: https://maps.google.com/?q=" + GEO.lat + "," + GEO.lng : "") + (sinGuardar ? " (pedido sin registrar en la web)" : "");
     var url = waUrl(msg);
     var box = $(".js-checkout");
     $(".js-code", box).textContent = cod;
@@ -373,6 +454,17 @@
     try { if (window.gtag) gtag("event", "generate_lead", { value: t, currency: "USD" }); if (window.fbq) fbq("track", "Lead", { value: t, currency: "USD" }); } catch (e) {}
     save([]);
     window.open(url, "_blank", "noopener");
+  }
+  /* con sesión abierta, el formulario del pedido ya sale lleno */
+  function llenarDatos() {
+    var f = $(".js-order"); if (!f || !/(^|; )bl_in=1/.test(document.cookie)) return;
+    fetch("/api/cuenta").then(function (r) { return r.ok ? r.json() : null; }).then(function (u) {
+      if (!u) return;
+      if (!f.nombre.value) f.nombre.value = (u.nombre + " " + u.apellido).trim();
+      if (!f.telefono.value) f.telefono.value = u.telefono.replace(/^\+58/, "0");
+      if (!f.referencia.value) f.referencia.value = u.referencia;
+      if (u.zona) { var o = $$("option", f.zona).filter(function (x) { return x.value === u.zona; })[0]; if (o) { f.zona.value = u.zona; renderCheckout(); } }
+    }).catch(function () {});
   }
 
   /* ---------- eventos ---------- */
@@ -417,6 +509,12 @@
       renderCheckout();
     });
     of.addEventListener("submit", submitOrder);
+    var geo = $(".js-geo"); if (geo && !navigator.geolocation) geo.hidden = true;
+    if (geo) geo.addEventListener("click", function () {
+      var t = $(".js-geo-txt"); t.textContent = "Buscando tu ubicación…";
+      navigator.geolocation.getCurrentPosition(function (p) { GEO = { lat: +p.coords.latitude.toFixed(5), lng: +p.coords.longitude.toFixed(5) }; t.textContent = "Ubicación guardada."; geo.textContent = "Actualizar mi ubicación"; cotizar(); },
+        function () { t.textContent = "No pudimos leer tu ubicación. No pasa nada: escribe un punto de referencia o mándanosla por WhatsApp."; }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+    });
   }
   window.addEventListener("storage", function (ev) { if (ev.key === KEY) { badge(); renderCheckout(); } });
 
@@ -436,5 +534,6 @@
   }
 
   badge(); applyFilters(); initPDP(); renderCheckout(); initReveal(); initHeaderSearch(); initSug();
+  enVivo().then(function (ok) { if (ok) { pintarVivo(); applyFilters(); } llenarDatos(); });
   if (new URLSearchParams(location.search).get("q") && $(".js-grid")) getCatalogo().then(applyFilters);
 })();

@@ -496,3 +496,11 @@ html.js .reveal.in{opacity:1;transform:none}
 .vid-link span{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:999px;background:var(--bl-fuscia);color:#fff;padding-left:2px}
 .vid-link:hover{color:var(--bl-fuscia)}.vid-link:focus-visible{outline:3px solid var(--bl-fuscia);outline-offset:2px;border-radius:8px}
 @media (min-width:1024px){.pdp-gal{position:sticky;top:90px}.pdp-media{position:relative;top:auto}}
+
+/* ===== cuenta ===== */
+.btn-google{background:#fff;color:#1f1f1f;border-color:#747775}
+.btn-google:hover{background-color:#f7f2f4;color:#1f1f1f}
+.js-c-error,.js-order-err{font-size:15px;margin:12px 0}
+.stack>*{min-width:0}
+textarea.input{height:auto;padding:12px 14px;font-weight:600;line-height:1.4}
+.add.js-add:not(:has(svg)){font-size:24px;font-weight:800;line-height:1}
