@@ -672,10 +672,9 @@ def carrito(cfg):
 
 def cuenta(cfg):
     pre = "../"
-    zonas = "".join("<option>%s</option>" % e(z["nombre"]) for z in cfg.get("zonas_delivery") or [])
-    body = f'''<div class="wrap js-cuenta" style="max-width:640px">
-<h1 class="h2" style="margin-top:18px;font-size:28px">Tu <span class="pill pill-fuscia">cuenta</span></h1>
-<p class="err js-c-error" role="alert" hidden></p>
+    body = f'''<div class="wrap js-cuenta">
+<h1 class="h2 js-c-h1">Tu <span class="pill pill-fuscia">cuenta</span></h1>
+<p class="cta-nota js-c-error" role="alert" hidden></p>
 <p class="small js-c-load">Cargando…</p>
 <noscript><p class="serif">Para entrar a tu cuenta necesitas activar JavaScript en el navegador.</p></noscript>
 <section class="js-c-out" hidden>
@@ -687,22 +686,12 @@ def cuenta(cfg):
     <p class="small" style="margin-top:12px">Google nos da tu nombre y tu correo; nunca tu contraseña. Mira nuestra <a href="{pre}privacidad/">política de privacidad</a>.</p></div>
 </section>
 <section class="js-c-in" hidden>
-  <div class="card summary"><p class="label">Entraste como</p><p class="js-c-mail" style="font-weight:800;overflow-wrap:anywhere"></p><div class="actions" style="margin-top:12px"><a class="btn btn-dark btn-sm js-c-admin" href="/admin/" hidden>Ir al panel</a><button class="btn btn-secondary btn-sm js-c-salir" type="button">Cerrar sesión</button></div></div>
-  <section class="js-c-ped" style="margin-top:26px"><h2 class="h2">Tus <span class="pill">pedidos</span></h2><div class="js-c-pedidos stack"></div></section>
-  <h2 class="h2" style="margin-top:26px">Tus <span class="pill">datos</span></h2><p class="serif js-c-nuevo" hidden>Termina de llenarlos una sola vez y los usamos en tus próximos pedidos.</p>
-  <form class="form js-c-form" novalidate>
-    <div class="field"><label for="c-nombre">Nombre</label><input class="input" id="c-nombre" name="nombre" autocomplete="given-name" maxlength="60" required></div>
-    <div class="field"><label for="c-apellido">Apellido</label><input class="input" id="c-apellido" name="apellido" autocomplete="family-name" maxlength="60" required></div>
-    <div class="field"><label for="c-tel">Teléfono (WhatsApp)</label><input class="input" id="c-tel" name="telefono" type="tel" inputmode="tel" autocomplete="tel" placeholder="0414 000 0000" required></div>
-    <div class="field"><label for="c-genero">Género (opcional)</label><select class="input" id="c-genero" name="genero"><option value="">Elige</option><option value="mujer">Mujer</option><option value="hombre">Hombre</option><option value="prefiero_no_decir">Prefiero no decir</option></select></div>
-    <div class="field"><label for="c-cumple">Fecha de cumpleaños (opcional)</label><input class="input" id="c-cumple" name="cumple" type="date" autocomplete="bday"></div>
-    <div class="field"><label for="c-zona">Zona de entrega (opcional)</label><select class="input" id="c-zona" name="zona"><option value="">Elige</option>{zonas}</select></div>
-    <div class="field"><label for="c-ref">Punto de referencia (opcional)</label><input class="input" id="c-ref" name="referencia" maxlength="200"></div>
-    <label class="opt"><input type="checkbox" name="promos"><span><b>Avísenme de novedades y promos</b>Por WhatsApp o correo. Lo quitas cuando quieras.</span></label>
-    <p class="err js-c-ferr" role="alert" hidden></p>
-    <button class="btn btn-primary btn-block" type="submit">Guardar mis datos</button>
-    <button class="link-btn js-c-borrar" type="button">Borrar mi cuenta</button>
-  </form>
+  <div class="cta-top"><div><p class="cta-hola js-c-hola"></p><p class="js-c-mail small"></p></div><div class="actions"><a class="btn btn-dark btn-sm js-c-admin" href="/admin/" hidden>Ir al panel</a><button class="btn btn-secondary btn-sm js-c-salir" type="button">Cerrar sesión</button></div></div>
+  <div class="cta-grid">
+    <section class="cta-datos js-c-datos" aria-live="polite"></section>
+    <section class="cta-ped"><h2 class="h2">Tus <span class="pill">pedidos</span></h2><div class="js-c-pedidos stack"></div></section>
+  </div>
+  <button class="link-btn js-c-borrar" type="button">Borrar mi cuenta</button><p class="err js-c-ferr" role="alert" hidden></p>
 </section>
 </div>'''
     return page(cfg, "cuenta/", "Tu cuenta | Belavi", "Entra con Google para guardar tus datos y seguir tus pedidos en Belavi.", body, pre, "", noindex=True,
@@ -713,7 +702,7 @@ def privacidad(cfg):
     pre = "../"
     bc = [("Inicio", ""), ("Privacidad", "privacidad/")]
     secs = [
-        ("Qué datos guardamos", "Si entras con Google recibimos tu nombre, tu correo y un identificador de tu cuenta. No vemos tu contraseña ni tus contactos, archivos o correos. Tú decides si agregas tu teléfono, género, fecha de cumpleaños, zona de entrega y punto de referencia. Si haces un pedido, con cuenta o sin ella, guardamos tu nombre, teléfono, lo que pediste, cómo pagas y a dónde va. Tu ubicación solo la guardamos si tocas “Usar mi ubicación” en el pedido."),
+        ("Qué datos guardamos", "Si entras con Google recibimos tu nombre, tu correo y un identificador de tu cuenta. No vemos tu contraseña ni tus contactos, archivos o correos. Tú decides si agregas tu teléfono, género, día y mes de cumpleaños, zona de entrega y punto de referencia: todo es opcional. Si haces un pedido, con cuenta o sin ella, guardamos tu nombre, teléfono, lo que pediste, cómo pagas y a dónde va. Tu ubicación solo la guardamos si tocas “Usar mi ubicación” en el pedido."),
         ("Para qué los usamos", "Para preparar, cobrar y entregar tus pedidos, mostrarte los anteriores, atenderte por WhatsApp y calcular el delivery. Solo te mandamos novedades y promos si marcaste esa casilla."),
         ("Quién los ve", "El equipo de Belavi. No vendemos tus datos ni los usamos para publicidad de otras empresas. Para entregar un pedido le damos al delivery o a la encomienda solo lo necesario: nombre, teléfono y dirección. La tienda funciona con servicios de Cloudflare, que guarda la base de datos, y de Google, para entrar a tu cuenta."),
         ("Cookies", "Usamos solo las necesarias para mantener tu sesión abierta. El carrito se guarda en tu propio teléfono o computadora. Para evitar abusos contamos los intentos de pedido con una huella cifrada de tu conexión, no con tu IP a la vista."),
