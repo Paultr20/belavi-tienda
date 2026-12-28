@@ -5,7 +5,7 @@ import { crear, cotizar, itemsDe } from "../../server/pedidos.js";
 import { admin } from "../../server/admin.js";
 import semilla from "../../server/semilla.js";
 
-const perfil = (u, role) => ({ correo: u.email, nombre: u.first_name, apellido: u.last_name, telefono: u.phone || "", genero: u.gender || "", cumple: u.birthdate || "", zona: u.zone || "", referencia: u.address_ref, promos: !!u.marketing, completo: !!u.profile_at, admin: !!role });
+const perfil = (u, role) => ({ correo: u.email, nombre: u.first_name, apellido: u.last_name, telefono: u.phone || "", genero: u.gender || "", cumple: u.birthdate || "", zona: u.zone || "", referencia: u.address_ref, promos: !!u.marketing, listo: !!u.profile_at, admin: !!role });
 
 async function cuenta(req, env, ses, sub) {
   if (!ses) throw new Err(401, "Entra con tu cuenta.");
@@ -17,15 +17,26 @@ async function cuenta(req, env, ses, sub) {
   if (sub) throw new Err(404, "No existe.");
   if (req.method === "GET") {
     const z = u.zone_id ? await env.DB.prepare("SELECT name FROM zones WHERE id=?").bind(u.zone_id).first() : null;
-    return json(perfil({ ...u, zone: z && z.name }, ses.role));
+    const zs = await env.DB.prepare("SELECT name FROM zones WHERE active=1 ORDER BY sort,id").all();
+    return json({ ...perfil({ ...u, zone: z && z.name }, ses.role), zonas: zs.results.map((x) => x.name) });
   }
   if (req.method === "PUT") {
-    const b = await body(req), g = b.genero || null, c = b.cumple || null;
-    if (g && !["mujer", "hombre", "prefiero_no_decir"].includes(g)) throw new Err(400, "Género inválido.");
-    if (c) { const d = new Date(c + "T00:00:00Z"); if (!/^\d{4}-\d\d-\d\d$/.test(c) || isNaN(d) || d.toISOString().slice(0, 10) !== c || d.getUTCFullYear() < 1910 || d.getTime() > now()) throw new Err(400, "Revisa tu fecha de cumpleaños."); }
-    const z = b.zona ? await env.DB.prepare("SELECT id FROM zones WHERE name=? AND active=1").bind(text(b.zona, 80, "Zona")).first() : null;
-    await env.DB.prepare("UPDATE users SET first_name=?,last_name=?,phone=?,gender=?,birthdate=?,zone_id=?,address_ref=?,marketing=?,profile_at=COALESCE(profile_at,?) WHERE id=?")
-      .bind(text(b.nombre, 60, "Nombre", 2), text(b.apellido, 60, "Apellido", 2), phone(b.telefono), g, c, z ? z.id : null, text(b.referencia, 200, "Punto de referencia"), b.promos === true ? 1 : 0, now(), u.id).run();
+    /* nada es obligatorio: solo se toca lo que viene, y vacío borra el dato */
+    const b = await body(req), set = [], val = [], pon = (c, v) => { set.push(c + "=?"); val.push(v); };
+    if ("nombre" in b) pon("first_name", text(b.nombre, 60, "Nombre"));
+    if ("apellido" in b) pon("last_name", text(b.apellido, 60, "Apellido"));
+    if ("telefono" in b) pon("phone", b.telefono === "" || b.telefono === null ? null : phone(b.telefono));
+    if ("genero" in b) { if (b.genero && !["mujer", "hombre", "prefiero_no_decir"].includes(b.genero)) throw new Err(400, "Elige una de las opciones."); pon("gender", b.genero || null); }
+    if ("cumple" in b) { /* solo día y mes: --MM-DD */
+      const c = b.cumple || null; if (c) { const x = /^--(\d\d)-(\d\d)$/.exec(String(c)), d = x && new Date(Date.UTC(2000, x[1] - 1, +x[2])); if (!x || d.getUTCMonth() !== x[1] - 1 || d.getUTCDate() !== +x[2]) throw new Err(400, "Revisa el día y el mes."); }
+      pon("birthdate", c);
+    }
+    if ("zona" in b) { const z = b.zona ? await env.DB.prepare("SELECT id FROM zones WHERE name=? AND active=1").bind(text(b.zona, 80, "Zona")).first() : null; if (b.zona && !z) throw new Err(400, "Esa zona ya no está disponible."); pon("zone_id", z ? z.id : null); }
+    if ("referencia" in b) pon("address_ref", text(b.referencia, 200, "Punto de referencia"));
+    if ("promos" in b) pon("marketing", b.promos === true ? 1 : 0);
+    if (b.listo === true && !u.profile_at) pon("profile_at", now());
+    if (!set.length) throw new Err(400, "Nada que guardar.");
+    await env.DB.prepare(`UPDATE users SET ${set.join(",")} WHERE id=?`).bind(...val, u.id).run();
     return json({ ok: true });
   }
   if (req.method === "DELETE") {
