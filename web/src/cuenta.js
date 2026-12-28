@@ -5,10 +5,10 @@
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   var usd = function (n) { return "$" + Number(n).toFixed(2); };
   var EST = { nuevo: "Recibido", confirmado: "Confirmado", pagado: "Pagado", en_camino: "En camino", entregado: "Entregado", cancelado: "Cancelado" };
-  var ERR = { cancelado: "No terminaste de entrar. Cuando quieras, intenta otra vez.", sesion: "Se venció el intento de entrar. Prueba otra vez.", google: "Google no nos confirmó tu cuenta. Intenta de nuevo en un momento.", no_admin: "Esta cuenta no tiene acceso al panel. Si debería tenerlo, pídeselo a quien administra Belavi." };
+  var ERR = { cancelado: "No terminaste de entrar. Cuando quieras, intenta otra vez.", sesion: "Se venció el intento de entrar. Prueba otra vez.", google: "Google no nos confirmó tu cuenta. Intenta de nuevo en un momento.", no_admin: "Esta cuenta no tiene acceso al panel de Belavi. Si formas parte del equipo, pide que agreguen tu correo." };
   var qs = new URLSearchParams(location.search), er = $(".js-c-error"), f = $(".js-c-form");
   if (ERR[qs.get("error")]) { er.textContent = ERR[qs.get("error")]; er.hidden = false; }
-  if (qs.get("panel")) $(".js-google").href = "/api/auth/entrar?next=admin";
+  if (qs.get("panel")) { $(".js-google").href = "/api/auth/entrar?next=admin"; $(".js-c-tit").textContent = "Entrada del equipo de Belavi"; $(".js-c-sub").textContent = "El panel es solo para los correos autorizados. Si eres clienta, no lo necesitas: puedes ver la tienda y comprar sin entrar."; $(".js-c-tienda").hidden = false; }
   if (qs.has("error")) history.replaceState(null, "", location.pathname);
   if (/Instagram|FBAN|FBAV|FB_IAB|musical_ly|BytedanceWebview|TikTok|; wv\)/i.test(navigator.userAgent)) { $(".js-inapp").hidden = false; $(".js-google").hidden = true; }
   $(".js-copy").addEventListener("click", function () { var b = this; navigator.clipboard.writeText(location.origin + "/cuenta/").then(function () { b.textContent = "Copiado"; }, function () { b.textContent = location.host + "/cuenta"; }); });

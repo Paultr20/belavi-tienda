@@ -533,6 +533,12 @@
     });
   }
 
+  /* barra del equipo: solo es un atajo visual; el permiso lo revisa el servidor al abrir el panel */
+  if (/(^|; )bl_ad=1/.test(document.cookie)) {
+    var eq = document.createElement("div"), sl = (location.pathname.match(/\/producto\/([^/]+)/) || [])[1];
+    eq.className = "equipo-bar"; eq.innerHTML = '<div class="wrap"><span>Estás viendo la tienda</span>' + (sl ? '<a href="/admin/#editar/' + encodeURIComponent(sl) + '">Editar este producto</a>' : "") + '<a class="ir" href="/admin/">Volver al panel</a></div>';
+    document.body.insertBefore(eq, document.body.firstChild);
+  }
   badge(); applyFilters(); initPDP(); renderCheckout(); initReveal(); initHeaderSearch(); initSug();
   enVivo().then(function (ok) { if (ok) { pintarVivo(); applyFilters(); } llenarDatos(); });
   if (new URLSearchParams(location.search).get("q") && $(".js-grid")) getCatalogo().then(applyFilters);
